@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-
+from app.models.growth import EventTeamMember
 import pytest
 
 from app.models.enums import EventStatus, OrderStatus, TicketStatus, UserRole
@@ -174,3 +174,167 @@ def test_only_the_owning_organiser_can_see_the_report(client, auth, make_user, g
     assert client.get(report, headers=auth(make_user(UserRole.ORGANISER))).status_code == 403
     assert client.get(report, headers=auth(make_user())).status_code == 403
     assert client.get(report).status_code == 401
+
+
+def add_crew_member(db, event, organiser, member, role, status):
+    crew_member = EventTeamMember(
+        event_id=event.id,
+        user_id=member.id,
+        role=role,
+        status=status,
+        invited_by=organiser.id,
+        accepted_at=(
+            datetime.now(timezone.utc)
+            if status == "accepted"
+            else None
+        ),
+    )
+    db.add(crew_member)
+    db.commit()
+    return crew_member
+
+
+@pytest.mark.parametrize("role", ["manager", "checkin"])
+def test_accepted_manager_and_checkin_staff_can_check_in(
+    client, db, auth, make_user, gate, role
+):
+    organiser, event, tier = gate
+    crew_member = make_user()
+    _, tickets = make_paid_order(db, event, tier, make_user())
+
+    add_crew_member(
+        db, event, organiser, crew_member, role, "accepted"
+    )
+
+    response = check_in(
+        client,
+        auth(crew_member),
+        event.id,
+        tickets[0].code,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ticket"]["status"] == "used"
+
+
+@pytest.mark.parametrize("role", ["finance", "marketing", "support"])
+def test_other_crew_roles_cannot_check_in(
+    client, db, auth, make_user, gate, role
+):
+    organiser, event, tier = gate
+    crew_member = make_user()
+    _, tickets = make_paid_order(db, event, tier, make_user())
+
+    add_crew_member(
+        db, event, organiser, crew_member, role, "accepted"
+    )
+
+    response = check_in(
+        client,
+        auth(crew_member),
+        event.id,
+        tickets[0].code,
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("status", ["pending", "rejected"])
+def test_unaccepted_crew_invitations_cannot_check_in(
+    client, db, auth, make_user, gate, status
+):
+    organiser, event, tier = gate
+    crew_member = make_user()
+    _, tickets = make_paid_order(db, event, tier, make_user())
+
+    add_crew_member(
+        db, event, organiser, crew_member, "checkin", status
+    )
+
+    response = check_in(
+        client,
+        auth(crew_member),
+        event.id,
+        tickets[0].code,
+    )
+
+    assert response.status_code == 403
+
+
+def test_unassigned_user_cannot_check_in(
+    client, db, auth, make_user, gate
+):
+    _, event, tier = gate
+    unrelated_user = make_user()
+    _, tickets = make_paid_order(db, event, tier, make_user())
+
+    response = check_in(
+        client,
+        auth(unrelated_user),
+        event.id,
+        tickets[0].code,
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("role", ["manager", "finance"])
+def test_manager_and_finance_can_view_event_report(
+    client, db, auth, make_user, gate, role
+):
+    organiser, event, tier = gate
+    crew_member = make_user()
+
+    make_paid_order(db, event, tier, make_user(), quantity=2)
+
+    add_crew_member(
+        db, event, organiser, crew_member, role, "accepted"
+    )
+
+    response = client.get(
+        f"{API}/events/{event.id}/report",
+        headers=auth(crew_member),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["event_id"] == event.id
+    assert response.json()["total_sold"] == 2
+
+
+@pytest.mark.parametrize(
+    "role", ["checkin", "marketing", "support"]
+)
+def test_unauthorised_crew_roles_cannot_view_event_report(
+    client, db, auth, make_user, gate, role
+):
+    organiser, event, _ = gate
+    crew_member = make_user()
+
+    add_crew_member(
+        db, event, organiser, crew_member, role, "accepted"
+    )
+
+    response = client.get(
+        f"{API}/events/{event.id}/report",
+        headers=auth(crew_member),
+    )
+
+    assert response.status_code == 403
+
+
+def test_pending_finance_invitation_cannot_view_event_report(
+    client, db, auth, make_user, gate
+):
+    organiser, event, _ = gate
+    crew_member = make_user()
+
+    add_crew_member(
+        db, event, organiser, crew_member, "finance", "pending"
+    )
+
+    response = client.get(
+        f"{API}/events/{event.id}/report",
+        headers=auth(crew_member),
+    )
+
+    assert response.status_code == 403

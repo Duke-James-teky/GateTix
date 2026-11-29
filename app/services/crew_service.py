@@ -1,4 +1,7 @@
 
+from datetime import datetime, timezone
+
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import (
@@ -30,6 +33,20 @@ def _require_event_owner(event: Event, actor: User) -> None:
         )
 
 
+def _commit(db: Session) -> None:
+    """Commit a crew operation and safely handle database errors."""
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError(
+            "This operation conflicts with existing team data"
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
 def invite_member(
     db: Session,
     event_id: int,
@@ -41,7 +58,9 @@ def invite_member(
     _require_event_owner(event, actor)
 
     if user_id == actor.id:
-        raise ConflictError("You cannot invite yourself to your own event team")
+        raise ConflictError(
+            "You cannot invite yourself to your own event team"
+        )
 
     invitee = db.get(User, user_id)
 
@@ -49,7 +68,9 @@ def invite_member(
         raise NotFoundError("User not found or inactive")
 
     if invitee.role != UserRole.ATTENDEE:
-        raise ConflictError("Only attendees can be invited to an event team")
+        raise ConflictError(
+            "Only attendees can be invited to an event team"
+        )
 
     existing = (
         db.query(EventTeamMember)
@@ -71,6 +92,7 @@ def invite_member(
         existing.invited_by = actor.id
         existing.accepted_at = None
         existing.responded_at = None
+
         member = existing
         action = "crew.invitation.resent"
 
@@ -82,6 +104,7 @@ def invite_member(
             status="pending",
             invited_by=actor.id,
         )
+
         db.add(member)
         action = "crew.invitation.sent"
 
@@ -96,7 +119,7 @@ def invite_member(
         },
     )
 
-    db.commit()
+    _commit(db)
     db.refresh(member)
 
     return member
@@ -108,7 +131,15 @@ def respond_to_invitation(
     actor: User,
     response: str,
 ) -> EventTeamMember:
-    invitation = db.get(EventTeamMember, invitation_id)
+    if response not in ("accepted", "rejected"):
+        raise ConflictError("Invalid invitation response")
+
+    invitation = (
+        db.query(EventTeamMember)
+        .filter(EventTeamMember.id == invitation_id)
+        .with_for_update()
+        .first()
+    )
 
     if invitation is None:
         raise NotFoundError("Team invitation not found")
@@ -119,21 +150,17 @@ def respond_to_invitation(
         )
 
     if invitation.status != "pending":
-        raise ConflictError("This invitation has already been responded to")
+        raise ConflictError(
+            "This invitation has already been responded to"
+        )
 
-    if response not in ("accepted", "rejected"):
-        raise ConflictError("Invalid invitation response")
+    now = datetime.now(timezone.utc)
 
     invitation.status = response
+    invitation.responded_at = now
 
     if response == "accepted":
-        invitation.accepted_at = __import__(
-            "datetime"
-        ).datetime.now(__import__("datetime").timezone.utc)
-
-    from datetime import datetime, timezone
-
-    invitation.responded_at = datetime.now(timezone.utc)
+        invitation.accepted_at = now
 
     log_event_action(
         db,
@@ -146,7 +173,7 @@ def respond_to_invitation(
         },
     )
 
-    db.commit()
+    _commit(db)
     db.refresh(invitation)
 
     return invitation
@@ -204,7 +231,7 @@ def update_member_role(
         },
     )
 
-    db.commit()
+    _commit(db)
     db.refresh(member)
 
     return member
@@ -237,4 +264,20 @@ def remove_member(
     )
 
     db.delete(member)
-    db.commit()
+    _commit(db)
+
+
+def list_my_pending_invitations(
+    db: Session,
+    actor: User,
+) -> list[EventTeamMember]:
+    """List pending event-team invitations sent to the current user."""
+    return (
+        db.query(EventTeamMember)
+        .filter(
+            EventTeamMember.user_id == actor.id,
+            EventTeamMember.status == "pending",
+        )
+        .order_by(EventTeamMember.created_at.desc())
+        .all()
+    )

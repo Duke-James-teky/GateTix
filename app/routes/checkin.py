@@ -1,6 +1,7 @@
+
 from fastapi import APIRouter
 
-from app.core.dependencies import DbSession, OwnedEvent
+from app.core.dependencies import CheckInEvent, DbSession
 from app.routes.responses import (
     BAD_REQUEST,
     CONFLICT,
@@ -11,6 +12,7 @@ from app.routes.responses import (
 from app.schemas.ticket import CheckInRequest, CheckInResponse
 from app.services import checkin_service
 
+
 router = APIRouter(prefix="/events", tags=["Check-in"])
 
 
@@ -19,12 +21,32 @@ router = APIRouter(prefix="/events", tags=["Check-in"])
     response_model=CheckInResponse,
     summary="Check in a ticket by its code",
     description=(
-        "Owning organiser only, and only on the day of the event. A valid ticket is "
-        "marked used. Scanning the same code a second time is rejected, even if two "
-        "scans arrive at the same instant. Refunded tickets never check in."
+        "The event organiser and accepted Managers or Check-in Staff can "
+        "check in tickets. Check-in is only available on the event day. "
+        "A valid ticket is marked used. Scanning the same code twice is "
+        "rejected, even if two scans arrive simultaneously. Refunded "
+        "tickets cannot be checked in."
     ),
-    responses={**BAD_REQUEST, **UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+    responses={
+        **BAD_REQUEST,
+        **UNAUTHORIZED,
+        **FORBIDDEN,
+        **NOT_FOUND,
+        **CONFLICT,
+    },
 )
-def check_in(data: CheckInRequest, event: OwnedEvent, db: DbSession):
-    ticket = checkin_service.check_in_ticket(db, event, data.code)
-    return {"message": "Ticket checked in", "ticket": ticket}
+def check_in(
+    data: CheckInRequest,
+    event: CheckInEvent,
+    db: DbSession,
+):
+    ticket = checkin_service.check_in_ticket(
+        db,
+        event,
+        data.code,
+    )
+
+    return {
+        "message": "Ticket checked in",
+        "ticket": ticket,
+    }

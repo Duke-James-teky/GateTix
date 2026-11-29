@@ -36,6 +36,21 @@ def invite_team_member(
     )
 
 
+@router.get(
+    "/invitations",
+    response_model=list[CrewMemberRead],
+    summary="List my pending team invitations",
+)
+def get_my_team_invitations(
+    user: CurrentUser,
+    db: DbSession,
+):
+    return crew_service.list_my_pending_invitations(
+        db=db,
+        actor=user,
+    )
+
+
 @router.post(
     "/invitations/{invitation_id}/respond",
     response_model=CrewMemberRead,
