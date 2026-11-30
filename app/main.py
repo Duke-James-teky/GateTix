@@ -13,6 +13,7 @@ from app.routes import (
     health,
     orders,
     organisers,
+    promoters,
     reports,
     tickets,
     tiers,
@@ -59,6 +60,10 @@ app.include_router(community.router, prefix=API_PREFIX)
 
 # GateTix Crew module
 app.include_router(crew_router, prefix=API_PREFIX)
+
+
+# GateTix Agents module
+app.include_router(promoters.router, prefix=API_PREFIX)
 
 
 @app.get("/", include_in_schema=False)

@@ -1,4 +1,5 @@
-from sqlalchemy import String, text
+
+from sqlalchemy import Boolean, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
@@ -12,9 +13,22 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(100))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255))
+
     role: Mapped[UserRole] = mapped_column(
         enum_column_type(UserRole, "user_role"),
         default=UserRole.ATTENDEE,
         server_default=UserRole.ATTENDEE.value,
     )
-    is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+    )
+
+    is_email_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )

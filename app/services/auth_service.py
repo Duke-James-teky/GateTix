@@ -1,21 +1,44 @@
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, ForbiddenError, UnauthorizedError
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    UnauthorizedError,
+)
+from app.core.security import hash_password, verify_password
 from app.models.enums import UserRole
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from app.schemas.auth import (
+    EmailVerificationResponse,
+    LoginRequest,
+    RegisterRequest,
+    RegistrationResponse,
+)
+from app.services.email_verification_service import (
+    create_verification_code,
+    verify_email_code,
+    VerificationCodeNotFoundError,
+)
+from app.services.session_service import create_session
 
-# A real hash of a throwaway password. When a login uses an unknown email, we still
-# check against this, so the response takes the same time as a wrong password.
+
+# A throwaway hash helps reduce timing differences when an email is unknown.
 _DUMMY_HASH = hash_password("not-a-real-password")
 
 
-def register_user(db: Session, data: RegisterRequest) -> User:
-    """Create an attendee account. Raises ConflictError if the email is taken."""
-    existing = db.scalar(select(User).where(User.email == data.email))
+def register_user(
+    db: Session,
+    data: RegisterRequest,
+) -> RegistrationResponse:
+    """Create an attendee account and send an email verification code."""
+
+    existing = db.scalar(
+        select(User).where(User.email == data.email)
+    )
+
     if existing is not None:
         raise ConflictError("Email already registered")
 
@@ -24,20 +47,88 @@ def register_user(db: Session, data: RegisterRequest) -> User:
         email=data.email,
         hashed_password=hash_password(data.password),
         role=UserRole.ATTENDEE,
+        is_email_verified=False,
     )
+
     db.add(user)
+
     try:
         db.commit()
+        db.refresh(user)
     except IntegrityError:
-        # Two registrations with the same email raced; the database unique rule caught it.
         db.rollback()
         raise ConflictError("Email already registered") from None
-    return user
+
+    create_verification_code(db, user)
+
+    return RegistrationResponse(
+        message="Account created. Check your email for your verification code.",
+        email=user.email,
+    )
 
 
-def login_user(db: Session, data: LoginRequest) -> TokenResponse:
-    """Check the email and password and return an access token."""
-    user = db.scalar(select(User).where(User.email == data.email))
+def verify_user_email(
+    db: Session,
+    email: str,
+    code: str,
+) -> EmailVerificationResponse:
+    """Verify a user's email using the submitted OTP."""
+
+    user = db.scalar(
+        select(User).where(User.email == email.lower())
+    )
+
+    if user is None:
+        raise VerificationCodeNotFoundError(
+            "Invalid email address or verification code."
+        )
+
+    verify_email_code(db, user, code)
+
+    return EmailVerificationResponse(
+        message="Your email address has been verified successfully."
+    )
+
+
+def resend_verification_code(
+    db: Session,
+    email: str,
+) -> EmailVerificationResponse:
+    """Send another OTP without revealing whether an account exists."""
+
+    user = db.scalar(
+        select(User).where(User.email == email.lower())
+    )
+
+    if user is None or user.is_email_verified:
+        return EmailVerificationResponse(
+            message=(
+                "If an unverified account exists for this email, "
+                "a verification code will be sent."
+            )
+        )
+
+    create_verification_code(db, user)
+
+    return EmailVerificationResponse(
+        message="A new verification code has been sent to your email."
+    )
+
+
+def login_user(
+    db: Session,
+    data: LoginRequest,
+) -> tuple[str, str, object]:
+    """
+    Authenticate a user and create a new login session.
+
+    Returns:
+        access token, raw refresh token, session expiry.
+    """
+
+    user = db.scalar(
+        select(User).where(User.email == data.email)
+    )
 
     if user is None:
         verify_password(data.password, _DUMMY_HASH)
@@ -49,4 +140,15 @@ def login_user(db: Session, data: LoginRequest) -> TokenResponse:
     if not user.is_active:
         raise ForbiddenError("This account has been deactivated")
 
-    return TokenResponse(access_token=create_access_token(user.id))
+    if not user.is_email_verified:
+        raise ForbiddenError(
+            "Please verify your email address before logging in."
+        )
+
+    access_token, refresh_token, expires_at = create_session(
+        db=db,
+        user_id=user.id,
+        remember_me=data.remember_me,
+    )
+
+    return access_token, refresh_token, expires_at

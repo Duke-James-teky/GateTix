@@ -1,13 +1,15 @@
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token_claims
 from app.database.session import get_db
 from app.models.enums import UserRole
 from app.models.event import Event
@@ -15,6 +17,7 @@ from app.models.growth import EventTeamMember
 from app.models.order import Order
 from app.models.ticket_tier import TicketTier
 from app.models.user import User
+from app.models.user_session import UserSession
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -29,14 +32,35 @@ def get_current_user(
     ],
     db: DbSession,
 ) -> User:
-    """Load the authenticated user from the access token."""
+    """Load an authenticated user and validate their login session."""
+
     if credentials is None:
         raise UnauthorizedError("Not authenticated")
 
-    user_id = decode_access_token(credentials.credentials)
+    claims = decode_access_token_claims(credentials.credentials)
 
-    if user_id is None:
+    if claims is None:
         raise UnauthorizedError("Invalid or expired token")
+
+    user_id, session_id = claims
+
+    # Session-based authentication is required.
+    if session_id is None:
+        raise UnauthorizedError("Invalid or expired session")
+
+    now = datetime.now(timezone.utc)
+
+    session = db.scalar(
+        select(UserSession).where(
+            UserSession.id == session_id,
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        )
+    )
+
+    if session is None:
+        raise UnauthorizedError("Session expired or revoked. Please log in again.")
 
     user = db.get(User, user_id)
 
@@ -80,6 +104,7 @@ def get_owned_event(
     db: DbSession,
 ) -> Event:
     """Load an event and ensure the calling organiser owns it."""
+
     event = db.get(Event, event_id)
 
     if event is None:
@@ -99,6 +124,7 @@ def get_owned_tier(
     db: DbSession,
 ) -> TicketTier:
     """Load a ticket tier and ensure its event belongs to the organiser."""
+
     tier = db.get(TicketTier, tier_id)
 
     if tier is None:
@@ -120,6 +146,7 @@ def get_own_order(
     db: DbSession,
 ) -> Order:
     """Load an order and ensure it belongs to the calling user."""
+
     order = db.get(Order, order_id)
 
     if order is None:

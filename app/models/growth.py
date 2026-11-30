@@ -19,6 +19,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.models.enums import ApplicationStatus, enum_column_type
+
 from app.database.base import Base
 
 
@@ -83,6 +85,44 @@ class EventTeamMember(Base):
         server_default=func.now(),
     )
 
+class PromoterProfile(Base):
+    __tablename__ = "promoter_profiles"
+    __table_args__ = (
+        Index(
+            "one_pending_promoter_application_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+    )
+
+    status: Mapped[ApplicationStatus] = mapped_column(
+        enum_column_type(ApplicationStatus, "promoter_application_status"),
+        default=ApplicationStatus.PENDING,
+        server_default=ApplicationStatus.PENDING.value,
+        index=True,
+    )
+
+    reviewed_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"),
+        default=None,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+    )
 class PromoterLink(Base):
     __tablename__ = "promoter_links"
     __table_args__ = (

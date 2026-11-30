@@ -5,10 +5,13 @@ from app.models.event import Event
 from app.models.ticket_tier import TicketTier
 from app.models.order import Order
 from app.models.ticket import Ticket
+from app.models.email_verification import EmailVerification
+from app.models.user_session import UserSession
+from app.models.password_reset import PasswordResetToken
 
-# GateTix Growth and Community models
 from app.models.growth import (
     EventTeamMember,
+    PromoterProfile,
     PromoterLink,
     PromoterAttribution,
     CommissionLedger,
@@ -31,7 +34,11 @@ __all__ = [
     "TicketTier",
     "Order",
     "Ticket",
+    "EmailVerification",
+    "UserSession",
+    "PasswordResetToken",
     "EventTeamMember",
+    "PromoterProfile",
     "PromoterLink",
     "PromoterAttribution",
     "CommissionLedger",
