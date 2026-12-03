@@ -1,3 +1,4 @@
+
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -33,7 +34,7 @@ def test_reserve_holds_the_tickets_for_ten_minutes(
     body = response.json()
     assert body["status"] == "pending"
     assert body["quantity"] == 2
-    assert body["total_kobo"] == 2 * tier.price_kobo
+    assert body["total_minor"] == 2 * tier.price_minor
     held_for = datetime.fromisoformat(body["expires_at"]) - before
     assert timedelta(minutes=9) < held_for < timedelta(minutes=11)
     db.refresh(tier)
@@ -126,14 +127,14 @@ def test_reserve_cannot_exceed_what_is_left(
 def test_free_tier_orders_are_paid_immediately_with_their_tickets(
     client, db, auth, make_user, make_event, make_tier, organiser
 ):
-    tier = make_tier(make_event(organiser), price_kobo=0)
+    tier = make_tier(make_event(organiser), price_minor=0)
 
     response = reserve(client, auth(make_user()), tier.id, quantity=2)
 
     assert response.status_code == 201
     body = response.json()
     assert body["status"] == "paid"
-    assert body["total_kobo"] == 0
+    assert body["total_minor"] == 0
     assert len(body["tickets"]) == 2
     assert len({ticket["code"] for ticket in body["tickets"]}) == 2
     db.refresh(tier)

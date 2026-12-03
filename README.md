@@ -13,7 +13,7 @@ It is built around three hard problems: **never selling more tickets than exist*
 
 ## Tech stack
 
-Python 3.11+ (developed on 3.14), FastAPI, PostgreSQL, SQLAlchemy 2.0, Alembic, Pydantic v2, JWT (PyJWT), Argon2 password hashing, pytest.
+Python 3.12, FastAPI, PostgreSQL, SQLAlchemy 2.0, Alembic, Pydantic v2, JWT (PyJWT), Argon2 password hashing, pytest. Integrations: **Paystack (test mode)**, **Cloudinary** for media and **Brevo HTTPS API** for hosted transactional email (SMTP is retained for local development only).
 
 SQLAlchemy is pinned to `>=2.0,<2.1` (see `requirements.txt`).
 
@@ -103,6 +103,24 @@ Listed in `.env.example`. Nothing secret is committed to Git.
 | `ALGORITHM` | JWT signing algorithm | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | How long a login token lasts | `60` |
 | `RESERVATION_HOLD_MINUTES` | How long a reservation holds tickets | `10` |
+| `WAITLIST_OFFER_MINUTES` | How long a released seat stays offered to the next person in a waitlist | `30` |
+| `FRONTEND_BASE_URL` | Where the React app runs; used for CORS and the payment callback | `http://localhost:5173` |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call the API | `http://localhost:5173` |
+| `PAYMENT_MODE` | `test` for Paystack test mode, `simulated` for the development-only fake payment | `test` |
+| `PAYSTACK_SECRET_KEY` | Paystack **test** secret key. Never commit it | `sk_test_...` |
+| `PAYSTACK_PUBLIC_KEY` | Paystack **test** public key (safe for the browser) | `pk_test_...` |
+| `PAYSTACK_WEBHOOK_SECRET` | Signing secret Paystack shows for the webhook URL. **Leave empty until you generate it** | `whsec_...` |
+| `PAYSTACK_BASE_URL` | Paystack API base URL | `https://api.paystack.co` |
+| `PAYSTACK_TIMEOUT` | Paystack HTTP timeout in seconds | `20` |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name | `your-cloud` |
+| `CLOUDINARY_API_KEY` | Cloudinary API key | `123456789012345` |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret. Server-side only | `...` |
+| `CLOUDINARY_FOLDER` | Root folder for uploads (`events`, `organisers`, `communities` are added under it) | `gatetix` |
+| `MEDIA_MAX_UPLOAD_BYTES` | Largest accepted image, in bytes | `5242880` |
+| `BREVO_API_KEY` | Brevo transactional email API key (server-side only) | `xkeysib-...` |
+| `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME` | Verified sender address and display name | `tickets@example.com`, `GateTix` |
+| `BREVO_REPLY_TO_EMAIL` | Optional address for replies | `support@example.com` |
+| `RATE_LIMIT_ENABLED` | Per-process fixed-window limiting on auth, uploads and payments | `true` |
 
 ## Running the tests
 
@@ -110,7 +128,7 @@ Listed in `.env.example`. Nothing secret is committed to Git.
 python -m pytest -v
 ```
 
-The suite has **103 tests**. It uses a real PostgreSQL database named by `TEST_DATABASE_URL`, rebuilt from the Alembic migrations at the start of every run (so it also proves the migrations build the whole schema from empty). Every table is emptied before each test. The test setup refuses to run if the test database is the same as the real one, or if its name does not contain `test`.
+The suite has **272 tests**. It uses a real PostgreSQL database named by `TEST_DATABASE_URL`, rebuilt from the Alembic migrations at the start of every run (so it also proves the migrations build the whole schema from empty). Every table is emptied before each test. The test setup refuses to run if the test database is the same as the real one, or if its name does not contain `test`.
 
 | File | What it covers |
 |---|---|
@@ -121,6 +139,17 @@ The suite has **103 tests**. It uses a real PostgreSQL database named by `TEST_D
 | `test_payments.py`, `test_refunds.py` | Payment, refunds, event cancellation |
 | `test_events.py`, `test_tiers.py` | Events, publishing, browsing and filters, tier rules |
 | `test_organisers.py`, `test_admin.py`, `test_auth.py`, `test_tickets.py` | Applications, admin tools, login, own-data lists |
+| `test_paystack_payments.py` | Checkout creation, server-side verification, amount mismatch, valid/invalid/duplicate webhooks, fail-closed secret, simulated mode refusal, late charge refund |
+| `test_refund_workflow.py` | Provider refunds, provider failure, request/approve/reject, duplicate requests, used and unpaid orders |
+| `test_waitlist.py` | Queue order, duplicate and available-ticket rules, release and offer, claim, expiry |
+| `test_devices.py` | Device registration, one-time key, offline sync, idempotent re-upload, conflict on a used ticket, revocation, foreign device |
+| `test_series.py` | Weekly and daily generation, idempotency, per-occurrence edits, propagation, cancellation, ownership |
+| `test_insights.py` | Organiser totals, per-currency revenue, event filtering, platform analytics, permissions |
+| `test_media.py` | Image validation, poster ownership, safe failure without Cloudinary, delete, avatar |
+| `test_notifications.py` | In-app inbox, unread counts, read and read-all, privacy, email outbox |
+| `test_accounts.py` | Profile updates, password change and revocation, deactivation |
+| `test_admin_platform.py` | User search, deactivation, self-protection, audit log, admin-only listings |
+| `test_rate_limit.py` | Login and registration limiting |
 
 ## API overview
 
@@ -152,6 +181,48 @@ Every path is under `/api/v1`. Full details, examples and error responses are in
 | PATCH | `/admin/organisers/{application_id}` | Admin | Approve or reject an application |
 | PATCH | `/admin/events/{event_id}` | Admin | Suspend or restore an event |
 | GET | `/admin/stats` | Admin | Platform statistics |
+| POST | `/events/{event_id}/unpublish` | Owning organiser | Move a published event back to draft |
+| PUT | `/events/{event_id}/poster` | Owning organiser | Upload a poster to Cloudinary |
+| DELETE | `/events/{event_id}/poster` | Owning organiser | Remove the poster |
+| POST | `/orders/{order_id}/payment` | Order's owner | Start a Paystack test checkout |
+| GET | `/orders/{order_id}` | Order's owner | Order with its tickets and latest payment |
+| GET | `/orders/{order_id}/payment` | Order's owner | Latest payment attempt |
+| POST | `/orders/{order_id}/verify-payment` | Order's owner | Verify with Paystack, then issue tickets |
+| POST | `/payments/webhook/paystack` | Paystack | Signed webhook: verified, de-duplicated, idempotent |
+| POST | `/refunds` | Buyer or organiser | Request a refund for a paid order |
+| GET | `/refunds` | Buyer or organiser | Own refund requests |
+| PATCH | `/refunds/{refund_id}` | Admin | Approve or reject a refund |
+| POST | `/events/{event_id}/waitlist` | Attendee, organiser | Join a sold-out tier's waitlist |
+| GET | `/waitlist/me` | Attendee, organiser | Own waitlist entries and queue positions |
+| POST | `/waitlist/{entry_id}/claim` | Attendee, organiser | Claim an offered seat |
+| DELETE | `/waitlist/{entry_id}` | Attendee, organiser | Leave a waitlist |
+| GET | `/events/{event_id}/waitlist` | Owning organiser | The queue, in order |
+| POST | `/events/{event_id}/check-in/devices` | Organiser, Manager | Register an offline check-in device |
+| GET | `/events/{event_id}/check-in/devices` | Organiser, Manager | List devices |
+| DELETE | `/events/{event_id}/check-in/devices/{device_id}` | Organiser, Manager | Revoke a device |
+| POST | `/events/{event_id}/check-in/sync` | Organiser, Manager, Check-in | Upload offline scans |
+| GET | `/events/{event_id}/check-in/scans` | Organiser, Manager, Finance | Scan history |
+| POST | `/events/{event_id}/series` | Owning organiser | Repeat an event daily, weekly or monthly |
+| GET | `/series`, `/series/{series_id}` | Owner, or anyone for a public series | Series and its occurrences |
+| PATCH | `/series/{series_id}` | Owning organiser | Update a series (optionally propagate) |
+| POST | `/series/{series_id}/generate` | Owning organiser | Generate missing occurrences |
+| POST | `/series/{series_id}/cancel-future` | Owning organiser | Cancel future draft occurrences |
+| GET | `/insights/organiser` | Organiser | Sales, revenue per currency, refunds, check-ins, commissions |
+| GET | `/insights/admin` | Admin | Platform-wide analytics |
+| GET | `/admin/users` | Admin | List and search accounts |
+| PATCH | `/admin/users/{user_id}` | Admin | Activate or deactivate an account |
+| GET | `/admin/events`, `/admin/orders` | Admin | Moderation views |
+| GET | `/admin/refunds`, `PATCH /admin/refunds/{refund_id}` | Admin | Refund review |
+| GET | `/admin/activity` | Admin | Administrative audit log |
+| GET | `/admin/insights` | Admin | Same report as `/insights/admin` |
+| GET | `/notifications` | Logged in | In-app notifications |
+| GET | `/notifications/unread-count`, `PATCH /notifications/{id}/read`, `POST /notifications/read-all` | Logged in | In-app inbox |
+| PATCH | `/users/me` | Logged in | Change your name or password |
+| PUT | `/users/me/avatar` | Logged in | Upload a profile image |
+| DELETE | `/users/me` | Logged in | Deactivate your own account |
+| — | `/community/...` | See Swagger | Communities, members, announcements, follows, invitations |
+| — | `/promoters/...` | See Swagger | Promoter links, attribution and the commission ledger |
+| — | `/crew/...` | See Swagger | Event teams, invitations and roles |
 
 Errors are JSON with a clear message, for example `{"detail": "Sold out"}`. Status codes used: 400 (a business rule is broken), 401 (not logged in), 403 (not allowed), 404 (not found), 409 (conflicts with the current state), 422 (invalid input).
 
@@ -184,6 +255,18 @@ Routes only receive requests and call services. Services hold every business rul
 | `ticket_tiers` | id, event_id, name, price_kobo, quantity, sold, reserved, sales_start, sales_end, max_per_order |
 | `orders` | id, attendee_id, tier_id, **event_id**, quantity, total_kobo, status, expires_at, created_at |
 | `tickets` | id, order_id, code (unique), status, checked_in_at |
+| `payments` | id, order_id, provider, reference (unique), status, amount_minor, currency, access_code, verified_at |
+| `refund_requests` | id, order_id, payment_id, requested_by, reason, status, provider_reference, provider_status |
+| `payment_webhook_events` | provider, external_event_id (unique with provider), event_type, reference |
+| `notifications` | id, user_id, notification_type, title, body, resource_type, resource_id, read_at |
+| `waitlist_entries` | id, event_id, tier_id (unique with user), quantity, status, offered_until |
+| `checkin_devices` | id, event_id, user_id, device_key_hash, label, is_active, last_synced_at |
+| `offline_scans` | id, device_id (unique with client_scan_id), ticket_code_hash, ticket_id, result |
+| `event_series` | id, organiser_id, title, timezone, recurrence, recurrence_interval, recurrence_until |
+| `event_team_members` | id, event_id, user_id, role, status |
+| `promoter_links`, `promoter_attributions`, `commission_ledger` | Referral attribution and the currency-aware commission ledger |
+| `communities`, `community_memberships`, `community_announcements` | Community pages, membership and announcements |
+| `admin_audit_logs` | actor_id, action, target_type, target_id, details |
 
 Prices are whole **kobo** stored as `BIGINT`, never floats. Statuses and roles are stored as short text with a `CHECK` constraint. Every table change is an Alembic migration.
 
@@ -248,11 +331,67 @@ If two gate staff scan the same ticket at the same instant, the database lets on
 - Organisers can also reserve and buy tickets like attendees. A role is stored in the database and read on every request, so an approval takes effect immediately without logging in again.
 - Suspending an event hides it and blocks new reservations and payments. Refunds are still allowed.
 
+## GateTix Agents (promoters and commissions)
+
+Every endpoint lives under `/api/v1/promoters` and is grouped in Swagger as **GateTix Agents**.
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| POST | `/promoters/applications` | Logged in | Apply to become a promoter |
+| GET | `/promoters/applications` | Admin | List applications |
+| PATCH | `/promoters/applications/{application_id}` | Admin | Approve or reject (the applicant is notified) |
+| GET | `/promoters/me` | Logged in | My standing: approved, latest application status, active links, attributed orders |
+| POST | `/promoters/events/{event_id}/links` | Owning organiser | Create a referral link with a commission rate |
+| GET | `/promoters/events/{event_id}/links` | Owning organiser | Referral links for the event |
+| GET | `/promoters/events/{event_id}/performance` | Owning organiser | Per-link attributed and paid orders, revenue, commission and reversed commission |
+| PATCH | `/promoters/links/{link_id}/deactivate` | Owning organiser | Turn a link off |
+| PATCH | `/promoters/links/{link_id}/activate` | Owning organiser | Turn a link back on |
+| GET | `/promoters/me/links` | Approved promoter | The links I promote |
+| GET | `/promoters/me/attributed-orders` | Approved promoter | Orders my links brought in, with commission status |
+| GET | `/promoters/me/commissions` | Approved promoter | My commission ledger |
+
+Rules: a buyer passes `referral_code` when reserving; the code must belong to the same event, an approved promoter and an active link; self-referrals are rejected and one order gets one attribution. The rate is snapshot in basis points and the commission uses integer minor units, so a free ticket earns nothing and nothing is earned before a *verified* payment. Refunds mark the commission `reversed` instead of deleting it, and deactivating a link never removes financial history.
+
+## Payments (Paystack, test mode only)
+
+Paid tickets are issued **only** after a payment has been verified directly with Paystack. The browser is never trusted.
+
+1. `POST /orders` reserves the tickets and creates a pending order.
+2. `POST /orders/{id}/payment` calculates the amount **from the database** and asks Paystack for a test checkout. It returns `authorization_url` (redirect the buyer there) and the `reference`.
+3. Paystack sends the buyer back to `FRONTEND_BASE_URL` + `payment_callback_path`.
+4. The frontend calls `POST /orders/{id}/verify-payment` with the reference.
+5. The server verifies that reference with Paystack and checks the status, amount, currency and reference. Only then does it mark the order paid, issue one ticket per seat and notify the buyer.
+
+`POST /payments/webhook/paystack` is the second, independent path. It accepts only a request whose `x-paystack-signature` header is an HMAC-SHA512 of the **raw body** using `PAYSTACK_WEBHOOK_SECRET` (compared with `hmac.compare_digest`). Events are stored in `payment_webhook_events` with a unique `(provider, external_event_id)`, so a repeated delivery is acknowledged and ignored. A charge is re-verified with Paystack before fulfilment. If the secret is missing, every event is rejected with `503` instead of being trusted.
+
+A charge that arrives after the reservation expired cannot be ticketed: the order stays expired and a pending refund request is opened for the money.
+
+### Simulated mode
+
+`PAYMENT_MODE=simulated` keeps the old development-only `POST /orders/{id}/pay`, which pretends the payment succeeded. It is refused when `PAYMENT_MODE=test`, and a simulated payment never creates a promoter commission. The test suite runs in `simulated` mode so it never calls Paystack.
+
+## Media (Cloudinary)
+
+Images are uploaded **by the backend** with signed requests. The Cloudinary API secret never reaches the browser and no unsigned upload preset is needed.
+
+- `PUT /events/{id}/poster`, `PUT /users/me/avatar`, `PUT /community/communities/{id}/image`.
+- JPEG, PNG and WebP are detected from the file contents, not just the declared content type, and the size limit is `MEDIA_MAX_UPLOAD_BYTES`.
+- Only the owning organiser, the signed-in user or a community administrator can replace an image; replacing or deleting one removes the previous Cloudinary asset.
+- Uploads are rate limited. If Cloudinary is not configured the endpoints answer `503` instead of silently dropping the image.
+
+## Notifications and email
+
+Every important event writes an in-app notification (`GET /notifications`) **and** queues an email. Emails are queued in the database session and sent only after the business transaction commits, so a failed email delivery can never roll back a committed business change. A failed send is logged; the current queue is in-process (not a durable database-backed outbox), so persistent retries are not yet implemented.
+
+Notifications exist for registration and verification, organiser and promoter decisions, crew invitations, confirmed payments, ticket delivery, refunds, waitlist invitations and community announcements.
+
 ## Known limitations
 
-- Payment is simulated (the pay endpoint always succeeds). No real payment provider is connected.
-- Emails are not verified, so anyone can register with any unused address.
-- Stretch goals (QR codes, Paystack or Flutterwave test payments, waitlist, emailed tickets) are not implemented.
+- Paystack is used in **test mode only**. `PAYMENT_MODE=live` is rejected by configuration validation, and no real money moves.
+- The webhook is fully implemented but can only be verified once `PAYSTACK_WEBHOOK_SECRET` is generated in the Paystack dashboard and added to `.env`. Until then it fails closed (`503`).
+- Rate limiting keeps counters in process memory, so it protects a single Uvicorn worker. A multi-worker deployment should move those counters to Redis.
+- Promoter commissions are recorded in a ledger only; real payouts are out of scope.
+- Recurring occurrences are generated when the series is created, when `POST /series/{id}/generate` is called, or on demand; there is no background scheduler.
 - Pagination uses offset and limit, which is fine at this scale.
 - The check-in "event day" uses a fixed UTC+1 offset.
 

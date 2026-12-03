@@ -6,6 +6,11 @@ from fastapi import APIRouter, Cookie, Response, status
 from app.core.config import get_settings
 from app.core.dependencies import CurrentUser, DbSession
 from app.core.exceptions import BadRequestError, UnauthorizedError
+from app.core.rate_limit import (
+    auth_email_limit,
+    auth_login_limit,
+    auth_register_limit,
+)
 from app.schemas.auth import (
     EmailVerificationRequest,
     EmailVerificationResponse,
@@ -86,6 +91,7 @@ def clear_refresh_cookie(response: Response) -> None:
     response_model=RegistrationResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new attendee account",
+    dependencies=[auth_register_limit],
     description="Creates an attendee account and sends an email verification code.",
     responses={
         409: {
@@ -102,6 +108,7 @@ def register(data: RegisterRequest, db: DbSession):
     "/verify-email",
     response_model=EmailVerificationResponse,
     summary="Verify an email address",
+    dependencies=[auth_email_limit],
 )
 def verify_email(
     data: EmailVerificationRequest,
@@ -118,6 +125,7 @@ def verify_email(
     "/resend-verification",
     response_model=EmailVerificationResponse,
     summary="Resend an email verification code",
+    dependencies=[auth_email_limit],
 )
 def resend_verification(
     data: ResendVerificationRequest,
@@ -133,6 +141,7 @@ def resend_verification(
     "/forgot-password",
     response_model=MessageResponse,
     summary="Request a password reset email",
+    dependencies=[auth_email_limit],
     description=(
         "Requests a password reset link. The response does not reveal "
         "whether the supplied email address belongs to an account."
@@ -156,6 +165,7 @@ def forgot_password(
     "/reset-password",
     response_model=PasswordResetResponse,
     summary="Reset an account password",
+    dependencies=[auth_email_limit],
     responses={
         400: {
             "model": ErrorResponse,
@@ -190,6 +200,7 @@ def reset_account_password(
     "/login",
     response_model=TokenResponse,
     summary="Log in and create a session",
+    dependencies=[auth_login_limit],
     description=(
         "Returns an access token and sets a refresh token in an HTTP-only cookie. "
         "Normal sessions last 7 days; Remember Me sessions last 90 days."

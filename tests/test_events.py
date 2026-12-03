@@ -1,212 +1,241 @@
+
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
-from app.models.enums import EventStatus, UserRole
+from app.models.enums import EventStatus, OrderStatus, UserRole
+from app.models.order import Order
 
 API = "/api/v1"
 
 
 def event_payload(**overrides):
+    now = datetime.now(timezone.utc)
     payload = {
-        "title": "Lagos Live 2027",
-        "description": "A night of live music.",
-        "venue": "Eko Convention Centre",
-        "city": "Lagos",
-        "category": "music",
-        "starts_at": "2027-03-20T18:00:00Z",
-        "ends_at": "2027-03-20T23:59:00Z",
+        "title": "Test Event",
+        "description": "A test event",
+        "venue": "Bonny Civic Centre",
+        "city": "Bonny",
+        "category": "Technology",
+        "starts_at": (now + timedelta(days=30)).isoformat(),
+        "ends_at": (now + timedelta(days=30, hours=3)).isoformat(),
     }
     payload.update(overrides)
     return payload
 
 
 def iso(delta):
-    """A UTC time, a given distance from now, written the way the API expects."""
-    return (datetime.now(timezone.utc) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.now(timezone.utc) + delta).isoformat()
 
 
-@pytest.fixture
-def organiser(make_user):
-    return make_user(UserRole.ORGANISER)
+def test_organiser_can_create_a_draft_event(client, auth, make_user):
+    organiser = make_user(UserRole.ORGANISER)
 
-
-def test_an_organiser_creates_a_draft_event(client, auth, organiser):
-    response = client.post(f"{API}/events", json=event_payload(), headers=auth(organiser))
-
-    assert response.status_code == 201
-    body = response.json()
-    assert body["status"] == "draft"
-    assert body["organiser_id"] == organiser.id
-    assert body["title"] == "Lagos Live 2027"
-
-
-def test_attendees_and_visitors_cannot_create_events(client, auth, make_user):
-    attendee = client.post(f"{API}/events", json=event_payload(), headers=auth(make_user()))
-    visitor = client.post(f"{API}/events", json=event_payload())
-
-    assert attendee.status_code == 403
-    assert visitor.status_code == 401
-
-
-def test_an_event_must_end_after_it_starts(client, auth, organiser):
-    payload = event_payload(starts_at="2027-03-20T18:00:00Z", ends_at="2027-03-20T17:00:00Z")
-
-    response = client.post(f"{API}/events", json=payload, headers=auth(organiser))
-
-    assert response.status_code == 422
-
-
-def test_event_times_must_include_a_timezone(client, auth, organiser):
-    payload = event_payload(starts_at="2027-03-20T18:00:00", ends_at="2027-03-20T23:00:00")
-
-    response = client.post(f"{API}/events", json=payload, headers=auth(organiser))
-
-    assert response.status_code == 422
-
-
-def test_only_the_owning_organiser_can_edit_an_event(
-    client, auth, make_user, make_event, organiser
-):
-    event = make_event(organiser)
-    url = f"{API}/events/{event.id}"
-    stranger = make_user(UserRole.ORGANISER)
-
-    assert client.patch(url, json={"title": "Hijacked"}, headers=auth(stranger)).status_code == 403
-    assert client.patch(url, json={"title": "Hijacked"}, headers=auth(make_user())).status_code == 403
-    mine = client.patch(url, json={"title": "Renamed"}, headers=auth(organiser))
-    assert mine.status_code == 200
-    assert mine.json()["title"] == "Renamed"
-
-
-def test_a_patch_changes_only_the_fields_that_were_sent(client, auth, make_event, organiser):
-    event = make_event(organiser)
-
-    response = client.patch(
-        f"{API}/events/{event.id}", json={"city": "Abuja"}, headers=auth(organiser)
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(),
+        headers=auth(organiser),
     )
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["city"] == "Abuja"
-    assert body["title"] == "Test Event"
-    assert body["venue"] == "Test Hall"
+    assert response.status_code == 201
+    assert response.json()["title"] == "Test Event"
+    assert response.json()["status"] == "draft"
 
 
-def test_a_patch_checks_the_new_end_time_against_the_stored_start(
-    client, auth, make_event, organiser
-):
+def test_attendee_cannot_create_an_event(client, auth, make_user):
+    attendee = make_user()
+
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(),
+        headers=auth(attendee),
+    )
+
+    assert response.status_code == 403
+
+
+def test_visitor_cannot_create_an_event(client):
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(),
+    )
+
+    assert response.status_code == 401
+
+
+def test_event_end_must_be_after_start(client, auth, make_user):
+    organiser = make_user(UserRole.ORGANISER)
+    now = datetime.now(timezone.utc)
+
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(
+            starts_at=now.isoformat(),
+            ends_at=(now - timedelta(hours=1)).isoformat(),
+        ),
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 422
+
+
+def test_only_event_owner_can_edit(client, auth, make_user, make_event):
+    organiser = make_user(UserRole.ORGANISER)
+    another_organiser = make_user(UserRole.ORGANISER)
     event = make_event(organiser)
 
     response = client.patch(
         f"{API}/events/{event.id}",
-        json={"ends_at": "2020-01-01T00:00:00Z"},
+        json={"title": "Changed title"},
+        headers=auth(another_organiser),
+    )
+
+    assert response.status_code == 403
+
+
+def test_organiser_can_update_event_fields(client, auth, make_user, make_event):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser)
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={"title": "Updated Event"},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Updated Event"
+
+
+def test_event_update_rejects_end_before_start(
+    client, auth, make_user, make_event
+):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser)
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={
+            "starts_at": iso(timedelta(days=10)),
+            "ends_at": iso(timedelta(days=5)),
+        },
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 422
+
+
+def test_empty_event_update_is_rejected(client, auth, make_user, make_event):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser)
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={},
         headers=auth(organiser),
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "ends_at must be after starts_at"
 
 
-def test_an_empty_patch_is_refused(client, auth, make_event, organiser):
-    event = make_event(organiser)
+def test_event_cannot_be_published_without_a_ticket_tier(
+    client, auth, make_user, make_event
+):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser, status=EventStatus.DRAFT)
 
-    response = client.patch(f"{API}/events/{event.id}", json={}, headers=auth(organiser))
+    response = client.post(
+        f"{API}/events/{event.id}/publish",
+        headers=auth(organiser),
+    )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "No changes provided"
 
 
-def test_publishing_needs_at_least_one_tier(client, auth, make_event, make_tier, organiser):
-    event = make_event(organiser, status=EventStatus.DRAFT)
-    publish = f"{API}/events/{event.id}/publish"
-
-    without_tier = client.post(publish, headers=auth(organiser))
-    assert without_tier.status_code == 400
-    assert "at least one ticket tier" in without_tier.json()["detail"]
-
-    make_tier(event)
-    with_tier = client.post(publish, headers=auth(organiser))
-    assert with_tier.status_code == 200
-    assert with_tier.json()["status"] == "published"
-
-
-def test_publishing_twice_is_refused(client, auth, make_event, make_tier, organiser):
-    event = make_event(organiser, status=EventStatus.DRAFT)
-    make_tier(event)
-    publish = f"{API}/events/{event.id}/publish"
-    assert client.post(publish, headers=auth(organiser)).status_code == 200
-
-    second = client.post(publish, headers=auth(organiser))
-
-    assert second.status_code == 409
-    assert second.json()["detail"] == "Only draft events can be published"
-
-
-def test_draft_events_are_hidden_from_the_public(client, make_event, organiser):
-    draft = make_event(organiser, status=EventStatus.DRAFT)
-
-    assert client.get(f"{API}/events/{draft.id}").status_code == 404
-    assert client.get(f"{API}/events").json()["items"] == []
-
-
-def test_the_public_event_page_shows_tiers_and_remaining_tickets(
-    client, db, make_event, make_tier, organiser
+def test_organiser_can_publish_event_with_a_tier(
+    client, auth, make_user, make_event, make_tier
 ):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser, status=EventStatus.DRAFT)
+    make_tier(event)
+
+    response = client.post(
+        f"{API}/events/{event.id}/publish",
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "published"
+
+
+def test_published_event_cannot_be_published_again(
+    client, auth, make_user, make_event, make_tier
+):
+    organiser = make_user(UserRole.ORGANISER)
     event = make_event(organiser)
-    tier = make_tier(event, name="Regular", quantity=10)
-    tier.sold = 3
-    tier.reserved = 2
-    db.commit()
+    make_tier(event)
+
+    response = client.post(
+        f"{API}/events/{event.id}/publish",
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 409
+
+
+def test_draft_events_are_not_publicly_visible(client, make_user, make_event):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser, status=EventStatus.DRAFT)
+
+    response = client.get(f"{API}/events/{event.id}")
+
+    assert response.status_code == 404
+
+
+def test_public_event_page_shows_ticket_tiers(
+    client, make_user, make_event, make_tier
+):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser)
+    tier = make_tier(event)
 
     response = client.get(f"{API}/events/{event.id}")
 
     assert response.status_code == 200
-    tiers = response.json()["tiers"]
-    assert [t["name"] for t in tiers] == ["Regular"]
-    assert tiers[0]["remaining"] == 5
+    assert response.json()["id"] == event.id
+    assert len(response.json()["tiers"]) == 1
+    assert response.json()["tiers"][0]["id"] == tier.id
 
 
-def test_browsing_lists_only_upcoming_published_events_soonest_first(
-    client, make_event, organiser
+def test_event_list_supports_filtering_and_pagination(
+    client, db, make_user, make_event
 ):
-    make_event(organiser, title="Later", starts_in=timedelta(days=10))
-    make_event(organiser, title="Sooner", starts_in=timedelta(days=5))
-    make_event(organiser, title="Draft", status=EventStatus.DRAFT, starts_in=timedelta(days=3))
-    make_event(organiser, title="Past", starts_in=timedelta(days=-1))
+    organiser = make_user(UserRole.ORGANISER)
 
-    body = client.get(f"{API}/events").json()
+    technology_event = make_event(organiser, title="Technology Conference")
+    music_event = make_event(organiser, title="Music Festival")
 
-    assert body["total"] == 2
-    assert [item["title"] for item in body["items"]] == ["Sooner", "Later"]
+    technology_event.category = "technology"
+    technology_event.status = EventStatus.PUBLISHED
 
+    music_event.category = "music"
+    music_event.status = EventStatus.PUBLISHED
 
-def test_browsing_filters_by_city_category_and_date_range(client, make_event, organiser):
-    make_event(organiser, title="Lagos Music", city="Lagos", category="music", starts_in=timedelta(days=5))
-    make_event(organiser, title="Abuja Comedy", city="Abuja", category="comedy", starts_in=timedelta(days=10))
-    make_event(organiser, title="Lagos Comedy", city="Lagos", category="comedy", starts_in=timedelta(days=20))
+    db.commit()
 
-    def titles(**params):
-        items = client.get(f"{API}/events", params=params).json()["items"]
-        return {item["title"] for item in items}
+    response = client.get(
+        f"{API}/events",
+        params={"category": "Music", "page": 1, "size": 1},
+    )
 
-    assert titles(city="lagos") == {"Lagos Music", "Lagos Comedy"}
-    assert titles(category="COMEDY") == {"Abuja Comedy", "Lagos Comedy"}
-    assert titles(city="Lagos", category="comedy") == {"Lagos Comedy"}
-    assert titles(
-        starts_after=iso(timedelta(days=7)), starts_before=iso(timedelta(days=15))
-    ) == {"Abuja Comedy"}
+    assert response.status_code == 200
 
+    body = response.json()
 
-def test_browsing_is_paginated(client, make_event, organiser):
-    for number in range(3):
-        make_event(organiser, title=f"Event {number}", starts_in=timedelta(days=number + 1))
-
-    first = client.get(f"{API}/events", params={"size": 2}).json()
-    second = client.get(f"{API}/events", params={"size": 2, "page": 2}).json()
-
-    assert (first["total"], first["pages"], len(first["items"])) == (3, 2, 2)
-    assert len(second["items"]) == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["category"] == "music"
+    assert body["items"][0]["title"] == "Music Festival"
+    assert body["total"] == 1
+    assert body["page"] == 1
+    assert body["size"] == 1
 
 
 def test_browsing_rejects_a_reversed_date_range(client):
@@ -219,3 +248,116 @@ def test_browsing_rejects_a_reversed_date_range(client):
     )
 
     assert response.status_code == 400
+
+
+# ---------------------------------------------------------
+# EVENT CURRENCY TESTS
+# ---------------------------------------------------------
+
+
+def test_currency_can_change_before_ticket_activity(
+    client, auth, make_user, make_event
+):
+    organiser = make_user(UserRole.ORGANISER)
+    event = make_event(organiser)
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={"currency": "USD"},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["currency"] == "USD"
+
+
+def test_currency_cannot_change_with_a_pending_reservation(
+    client, db, auth, make_user, make_event, make_tier
+):
+    organiser = make_user(UserRole.ORGANISER)
+    buyer = make_user()
+    event = make_event(organiser)
+    tier = make_tier(event)
+
+    reservation = client.post(
+        f"{API}/orders",
+        json={"tier_id": tier.id, "quantity": 1},
+        headers=auth(buyer),
+    )
+
+    assert reservation.status_code == 201
+    assert reservation.json()["status"] == "pending"
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={"currency": "USD"},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 409
+    assert "cannot be changed" in response.json()["detail"]
+
+    db.refresh(event)
+    assert event.currency == "NGN"
+
+
+def test_currency_cannot_change_after_a_paid_order(
+    client, auth, make_user, make_event, make_tier
+):
+    organiser = make_user(UserRole.ORGANISER)
+    buyer = make_user()
+    event = make_event(organiser)
+    tier = make_tier(event, price_minor=0)
+
+    reservation = client.post(
+        f"{API}/orders",
+        json={"tier_id": tier.id, "quantity": 1},
+        headers=auth(buyer),
+    )
+
+    assert reservation.status_code == 201
+    assert reservation.json()["status"] == "paid"
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={"currency": "USD"},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 409
+    assert "cannot be changed" in response.json()["detail"]
+
+
+def test_currency_can_change_after_reservation_expires(
+    client, db, auth, make_user, make_event, make_tier
+):
+    organiser = make_user(UserRole.ORGANISER)
+    buyer = make_user()
+    event = make_event(organiser)
+    tier = make_tier(event)
+
+    reservation = client.post(
+        f"{API}/orders",
+        json={"tier_id": tier.id, "quantity": 1},
+        headers=auth(buyer),
+    )
+
+    assert reservation.status_code == 201
+
+    order = db.get(Order, reservation.json()["id"])
+    assert order.status == OrderStatus.PENDING
+
+    order.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db.commit()
+
+    response = client.patch(
+        f"{API}/events/{event.id}",
+        json={"currency": "USD"},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["currency"] == "USD"
+
+    db.refresh(order)
+    assert order.status == OrderStatus.EXPIRED

@@ -1,24 +1,47 @@
-from pydantic import BaseModel, ConfigDict, Field
+
 from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
 from app.models.enums import OrderStatus
+from app.schemas.payments import PaymentInitializeRead
 from app.schemas.ticket import TicketRead
+
 
 class OrderCreate(BaseModel):
     tier_id: int = Field(gt=0)
     quantity: int = Field(gt=0)
+    referral_code: str | None = Field(
+        default=None, min_length=4, max_length=40, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+
 
 class OrderRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int = Field()
-    attendee_id: int = Field()
-    tier_id: int = Field()
-    quantity: int = Field()
-    total_kobo: int = Field()
-    status: OrderStatus = Field()
-    expires_at: datetime | None = Field(default= None)
-    created_at: datetime = Field()
+    id: int
+    attendee_id: int
+    tier_id: int
+    quantity: int
+    total_minor: int
+    currency: str
+    status: OrderStatus
+    expires_at: datetime | None = None
+    paid_at: datetime | None = None
+    created_at: datetime
+    event_id: int | None = None
+    event_title: str | None = None
+    event_starts_at: datetime | None = None
+    event_venue: str | None = None
+    event_city: str | None = None
+    tier_name: str | None = None
+
 
 class OrderWithTickets(OrderRead):
-    tickets: list[TicketRead] = Field(default_factory= list)
-    
+    tickets: list[TicketRead] = Field(default_factory=list)
+
+
+class OrderDetail(OrderWithTickets):
+    """An order with its tickets and its latest payment attempt."""
+
+    payment: PaymentInitializeRead | None = None

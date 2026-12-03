@@ -1,3 +1,4 @@
+
 import pytest
 
 from app.models.enums import EventStatus, UserRole
@@ -8,7 +9,7 @@ API = "/api/v1"
 def tier_payload(**overrides):
     payload = {
         "name": "VIP",
-        "price_kobo": 900000,
+        "price_minor": 900000,
         "quantity": 50,
         "sales_start": "2026-11-20T00:00:00Z",
         "sales_end": "2027-03-19T18:00:00Z",
@@ -33,7 +34,7 @@ def test_an_organiser_adds_a_tier_to_their_event(client, auth, make_event, organ
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["name"] == "VIP"
-    assert body["price_kobo"] == 900000
+    assert body["price_minor"] == 900000
     assert (body["sold"], body["reserved"], body["remaining"]) == (0, 0, 50)
 
 
@@ -66,7 +67,7 @@ def test_only_the_owning_organiser_can_add_or_change_tiers(
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"price_kobo": -1},
+        {"price_minor": -1},
         {"quantity": 0},
         {"sales_start": "2027-01-02T00:00:00Z", "sales_end": "2027-01-01T00:00:00Z"},
         {"quantity": 5, "max_per_order": 10},
@@ -86,14 +87,14 @@ def test_a_tier_is_validated(client, auth, make_event, organiser, overrides):
 def test_price_and_quantity_can_change_before_any_ticket_sells(
     client, auth, make_event, make_tier, organiser
 ):
-    tier = make_tier(make_event(organiser), quantity=10, price_kobo=500000)
+    tier = make_tier(make_event(organiser), quantity=10, price_minor=500000)
     url = f"{API}/tiers/{tier.id}"
 
-    repriced = client.patch(url, json={"price_kobo": 600000}, headers=auth(organiser))
+    repriced = client.patch(url, json={"price_minor": 600000}, headers=auth(organiser))
     resized = client.patch(url, json={"quantity": 8}, headers=auth(organiser))
 
     assert repriced.status_code == 200
-    assert repriced.json()["price_kobo"] == 600000
+    assert repriced.json()["price_minor"] == 600000
     assert resized.status_code == 200
     assert resized.json()["quantity"] == 8
 
@@ -101,13 +102,13 @@ def test_price_and_quantity_can_change_before_any_ticket_sells(
 def test_the_price_is_frozen_once_a_ticket_has_sold(
     client, db, auth, make_event, make_tier, organiser
 ):
-    tier = make_tier(make_event(organiser), price_kobo=500000)
+    tier = make_tier(make_event(organiser), price_minor=500000)
     tier.sold = 1
     db.commit()
     url = f"{API}/tiers/{tier.id}"
 
-    changed = client.patch(url, json={"price_kobo": 700000}, headers=auth(organiser))
-    same = client.patch(url, json={"price_kobo": 500000}, headers=auth(organiser))
+    changed = client.patch(url, json={"price_minor": 700000}, headers=auth(organiser))
+    same = client.patch(url, json={"price_minor": 500000}, headers=auth(organiser))
 
     assert changed.status_code == 409
     assert changed.json()["detail"] == "Price cannot change after tickets have been sold"

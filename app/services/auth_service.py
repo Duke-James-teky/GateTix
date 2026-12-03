@@ -17,6 +17,7 @@ from app.schemas.auth import (
     RegisterRequest,
     RegistrationResponse,
 )
+from app.services import email_templates, notification_service
 from app.services.email_verification_service import (
     create_verification_code,
     verify_email_code,
@@ -61,6 +62,20 @@ def register_user(
 
     create_verification_code(db, user)
 
+    notification_service.notify(
+        db,
+        user_id=user.id,
+        notification_type="account.registered",
+        title="Welcome to GateTix",
+        body=(
+            "Your account was created. Verify your email address to log in, "
+            "browse events and reserve tickets."
+        ),
+        resource_type="user",
+        resource_id=user.id,
+    )
+    db.commit()
+
     return RegistrationResponse(
         message="Account created. Check your email for your verification code.",
         email=user.email,
@@ -84,6 +99,21 @@ def verify_user_email(
         )
 
     verify_email_code(db, user, code)
+
+    notification_service.notify(
+        db,
+        user_id=user.id,
+        notification_type="account.verified",
+        title="Your email address is verified",
+        body=(
+            "You can now log in, browse events and reserve tickets. "
+            "You can also apply to become an organiser."
+        ),
+        resource_type="user",
+        resource_id=user.id,
+        email=email_templates.welcome(user.name),
+    )
+    db.commit()
 
     return EmailVerificationResponse(
         message="Your email address has been verified successfully."

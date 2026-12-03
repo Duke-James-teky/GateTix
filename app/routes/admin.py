@@ -1,18 +1,49 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile, Request
 
 from app.core.dependencies import AdminUser, DbSession, require_admin
-from app.models.enums import ApplicationStatus
-from app.routes.responses import CONFLICT, FORBIDDEN, NOT_FOUND, UNAUTHORIZED
-from app.schemas.admin import EventModeration, OrganiserDecision, PlatformStats
+from app.core.rate_limit import upload_limit
+from app.models.event import Event
+from app.models.enums import ApplicationStatus, EventStatus, OrderStatus, UserRole
+from app.routes.responses import (
+    BAD_REQUEST,
+    CONFLICT,
+    FORBIDDEN,
+    NOT_FOUND,
+    UNAUTHORIZED,
+)
+from app.schemas.admin import (
+    AdminActivityRead,
+    AdminUserUpdate,
+    EventArtworkRead,
+    EventArtworkUpdate,
+    EventModeration,
+    OrganiserDecision,
+    PlatformStats,
+)
 from app.schemas.event import EventRead
+from app.schemas.insights import AdminInsights
+from app.schemas.order import OrderRead
 from app.schemas.organiser import OrganiserApplicationRead
 from app.schemas.pagination import Page
-from app.services import admin_service, organiser_service
+from app.schemas.payments import RefundDecision, RefundRequestRead
+from app.schemas.user import UserRead
+from app.routes.artwork_openapi_extra import artwork_request_body_extra
+from app.routes.artwork_openapi_extra import artwork_request_body_extra
+from app.services import admin_service, insights_service, organiser_service
+from app.services import refund_service
 from app.utils.pagination import PageQuery
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
+
+
+def _admin_event(event_id: int, admin: AdminUser, db: DbSession) -> Event:
+    """Allow an admin to target any event for moderation and curation."""
+    event = db.get(Event, event_id)
+    if event is None:
+        raise NotFoundError("Event not found")
+    return event
 
 
 @router.get(
@@ -20,9 +51,9 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
     response_model=Page[OrganiserApplicationRead],
     summary="List organiser applications",
     description=(
-        "Admin only. Oldest first, one page at a time. Use `status=pending` to see "
-        "the applications waiting for a decision. The `id` of each one is what the "
-        "approve or reject endpoint needs."
+        "Admin only. Oldest first, one page at a time. Use `status=pending` to "
+        "see the applications waiting for a decision. The `id` of each one is "
+        "what the approve or reject endpoint needs."
     ),
     dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN},
@@ -43,9 +74,9 @@ def list_applications(
     response_model=OrganiserApplicationRead,
     summary="Approve or reject an organiser application",
     description=(
-        "Admin only. `application_id` is the id of the **application**, not the user. "
-        "Approving turns the applicant into an organiser straight away. "
-        "A decision is final."
+        "Admin only. `application_id` is the id of the **application**, not "
+        "the user. Approving turns the applicant into an organiser straight "
+        "away and notifies them. A decision is final."
     ),
     responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
 )
@@ -55,19 +86,174 @@ def decide_organiser(
     return organiser_service.review_application(db, application_id, admin, decision)
 
 
+@router.get(
+    "/events",
+    response_model=Page[EventRead],
+    summary="List events",
+    description="Admin only. Soonest first, filterable by status.",
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_events(
+    db: DbSession,
+    page_params: PageQuery,
+    status: Annotated[
+        EventStatus | None, Query(description="Only events with this status")
+    ] = None,
+):
+    return admin_service.list_events(db, page_params, status)
+
+
 @router.patch(
     "/events/{event_id}",
     response_model=EventRead,
     summary="Suspend or restore an event",
     description=(
-        "Admin only. `suspended` hides a published event and blocks new reservations. "
-        "`published` restores a suspended event."
+        "Admin only. `suspended` hides a published event and blocks new "
+        "reservations. `published` restores a suspended event. The organiser "
+        "is notified and the action is recorded in the admin activity log."
     ),
-    dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
 )
-def moderate_event(event_id: int, decision: EventModeration, db: DbSession):
-    return admin_service.moderate_event(db, event_id, decision)
+def moderate_event(
+    event_id: int,
+    decision: EventModeration,
+    admin: AdminUser,
+    db: DbSession,
+):
+    return admin_service.moderate_event(db, event_id, decision, admin)
+
+
+@router.get(
+    "/users",
+    response_model=Page[UserRead],
+    summary="List user accounts",
+    description=(
+        "Admin only. Filter by role, active state or search the name and "
+        "email. Passwords and tokens are never returned."
+    ),
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_users(
+    db: DbSession,
+    page_params: PageQuery,
+    role: Annotated[UserRole | None, Query(description="Only this role")] = None,
+    is_active: Annotated[
+        bool | None, Query(description="Only active or only deactivated accounts")
+    ] = None,
+    search: Annotated[
+        str | None, Query(max_length=120, description="Part of a name or email")
+    ] = None,
+):
+    return admin_service.list_users(
+        db,
+        page_params,
+        role=role,
+        is_active=is_active,
+        search=search,
+    )
+
+
+@router.patch(
+    "/users/{user_id}",
+    response_model=UserRead,
+    summary="Activate or deactivate an account",
+    description=(
+        "Admin only. Deactivating an account also revokes every one of its "
+        "sessions. You cannot deactivate your own account."
+    ),
+    responses={**BAD_REQUEST, **UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def update_user(
+    user_id: int,
+    data: AdminUserUpdate,
+    admin: AdminUser,
+    db: DbSession,
+):
+    return admin_service.set_user_active(db, user_id, admin, data)
+
+
+@router.get(
+    "/orders",
+    response_model=Page[OrderRead],
+    summary="List orders",
+    description="Admin only. Newest first, filterable by status.",
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_orders(
+    db: DbSession,
+    page_params: PageQuery,
+    status: Annotated[
+        OrderStatus | None, Query(description="Only orders with this status")
+    ] = None,
+):
+    return admin_service.list_orders(db, page_params, status)
+
+
+@router.get(
+    "/refunds",
+    response_model=Page[RefundRequestRead],
+    summary="List refund requests",
+    description=(
+        "Admin only. Newest first, filterable by status. Provider references "
+        "and statuses are shown separately from the local status."
+    ),
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_refunds(
+    db: DbSession,
+    page_params: PageQuery,
+    status: Annotated[
+        str | None,
+        Query(
+            description=(
+                "pending, approved, rejected, processing, successful or failed"
+            )
+        ),
+    ] = None,
+):
+    return refund_service.list_all_refund_requests(db, page_params, status)
+
+
+@router.patch(
+    "/refunds/{refund_id}",
+    response_model=RefundRequestRead,
+    summary="Approve or reject a refund request",
+    description=(
+        "Admin only. Approving refunds the Paystack test payment and voids the "
+        "order's tickets. A refund the provider has not finished yet stays "
+        "`processing` until a signed webhook confirms it."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def decide_refund(
+    refund_id: int,
+    decision: RefundDecision,
+    admin: AdminUser,
+    db: DbSession,
+):
+    return refund_service.decide_refund_request(db, refund_id, admin, decision)
+
+
+@router.get(
+    "/activity",
+    response_model=list[AdminActivityRead],
+    summary="Recent administrative actions",
+    description=(
+        "Admin only. The newest administrative actions first, for review. "
+        "No passwords, tokens or payment secrets are recorded."
+    ),
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def recent_activity(
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+):
+    return admin_service.list_activity(db, limit)
 
 
 @router.get(
@@ -75,11 +261,103 @@ def moderate_event(event_id: int, decision: EventModeration, db: DbSession):
     response_model=PlatformStats,
     summary="Platform statistics",
     description=(
-        "Admin only. Total events, tickets sold and revenue in kobo. "
-        "Tickets and revenue count paid orders only, so refunds are excluded."
+        "Admin only. Total events, tickets sold and revenue per currency in "
+        "minor units. Tickets and revenue count paid orders only, so refunds "
+        "are excluded."
     ),
     dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
 def platform_stats(db: DbSession):
     return admin_service.get_platform_stats(db)
+
+
+@router.get(
+    "/events/{event_id}/artwork",
+    response_model=EventArtworkRead,
+    summary="View event artwork and verification state",
+    description=(
+        "Admin only. Returns the current artwork URL, credit, official flag and"
+        " verification state for one event, without exposing any other management "
+        "fields."
+    ),
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def view_event_artwork(event_id: int, admin: AdminUser, db: DbSession) -> EventArtworkRead:
+    event = _admin_event(event_id, admin, db)
+    return EventArtworkRead.model_validate(event)
+
+
+@router.put(
+    "/events/{event_id}/artwork",
+    response_model=EventRead,
+    summary="Upload or edit event artwork",
+    description=(
+        "Admin only. Upload a new artwork for the event, replace an existing one,"
+        " attach or change an artwork credit, mark the artwork as official, and/or"
+        " set the art-verification status. Uploaded images are validated and stored"
+        " through Cloudinary; an external URL may also be set directly. This does"
+        " not change the event's title, venue, dates, prices or registration links."
+    ),
+    dependencies=[Depends(require_admin), upload_limit],
+    responses={
+        **BAD_REQUEST,
+        **UNAUTHORIZED,
+        **FORBIDDEN,
+        **NOT_FOUND,
+        503: {"description": "Image storage is not configured"},
+    },
+    openapi_extra=artwork_request_body_extra,
+)
+async def set_event_artwork(
+    event_id: int,
+    update: EventArtworkUpdate,
+    admin: AdminUser,
+    db: DbSession,
+    file: UploadFile | None = File(default=None, description="Optional artwork image"),
+) -> EventRead:
+    """After the multipart update field has been parsed as EventArtworkUpdate."""
+    data: bytes | None = None
+    content_type: str | None = None
+
+    if file is not None:
+        data = await file.read(get_settings().media_max_upload_bytes + 1)
+        content_type = file.content_type
+
+    if data is None and update.poster_url is None:
+        raise BAD_REQUEST
+
+    event = admin_service.set_event_artwork(db, event_id, data, content_type, update, admin)
+    return EventRead.model_validate(event)
+
+
+@router.delete(
+    "/events/{event_id}/artwork",
+    response_model=EventRead,
+    summary="Remove event artwork",
+    description=(
+        "Admin only. Removes the event's artwork from the database and from"
+        " Cloudinary."
+    ),
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def delete_event_artwork(event_id: int, admin: AdminUser, db: DbSession) -> EventRead:
+    event = admin_service.remove_event_artwork(db, event_id, admin)
+    return EventRead.model_validate(event)
+
+
+@router.get(
+    "/insights",
+    response_model=AdminInsights,
+    summary="Platform analytics",
+    description=(
+        "Admin only. Accounts, events, communities, ticket sales, paid revenue "
+        "per currency and refund statuses. Also available at `/insights/admin`."
+    ),
+    dependencies=[Depends(require_admin)],
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def admin_insights_endpoint(db: DbSession):
+    return insights_service.admin_insights(db)

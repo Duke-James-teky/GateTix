@@ -22,6 +22,15 @@ class TicketRead(BaseModel):
         description="When the ticket was scanned at the gate. Null until then.",
         examples=[None],
     )
+    event_id: int | None = None
+    event_title: str | None = Field(
+        default=None, description="The event this ticket admits the holder to."
+    )
+    event_starts_at: datetime | None = None
+    event_ends_at: datetime | None = None
+    event_venue: str | None = None
+    event_city: str | None = None
+    tier_name: str | None = None
 
 
 class CheckInRequest(BaseModel):

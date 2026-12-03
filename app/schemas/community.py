@@ -1,5 +1,6 @@
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,6 +21,38 @@ class CommunityRead(BaseModel):
     title: str
     description: str
     is_public: bool
+    image_url: str | None = None
+    created_at: datetime
+
+
+class CommunityDetail(CommunityRead):
+    """A community profile with its size."""
+
+    members_count: int = 0
+
+
+class CommunityMemberInvite(BaseModel):
+    """Invite a user into a community."""
+
+    user_id: int = Field(gt=0)
+    role: Literal["admin", "member"] = "member"
+
+
+class CommunityMemberRoleUpdate(BaseModel):
+    """Change a community member's role."""
+
+    role: Literal["admin", "member"]
+
+
+class CommunityMemberRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    community_id: int
+    user_id: int
+    role: str
+    status: str
+    invited_by: int | None = None
     created_at: datetime
 
 

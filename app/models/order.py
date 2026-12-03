@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -7,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    String,
     func,
     text,
 )
@@ -21,9 +23,20 @@ if TYPE_CHECKING:
 
 class Order(Base):
     __tablename__ = "orders"
+
     __table_args__ = (
-        CheckConstraint("quantity > 0", name="ck_order_quantity_positive"),
-        CheckConstraint("total_kobo >= 0", name="ck_order_total_not_negative"),
+        CheckConstraint(
+            "quantity > 0",
+            name="ck_order_quantity_positive",
+        ),
+        CheckConstraint(
+            "total_minor >= 0",
+            name="ck_order_total_not_negative",
+        ),
+        CheckConstraint(
+            "length(currency) = 3",
+            name="ck_order_currency_length",
+        ),
         CheckConstraint(
             "status <> 'pending' OR expires_at IS NOT NULL",
             name="ck_order_pending_has_expiry",
@@ -43,21 +56,60 @@ class Order(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    attendee_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    tier_id: Mapped[int] = mapped_column(ForeignKey("ticket_tiers.id"), index=True)
-    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+
+    attendee_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+        index=True,
+    )
+
+    tier_id: Mapped[int] = mapped_column(
+        ForeignKey("ticket_tiers.id"),
+        index=True,
+    )
+
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("events.id"),
+        index=True,
+    )
+
     quantity: Mapped[int]
-    total_kobo: Mapped[int] = mapped_column(BigInteger)
+
+    # Total stored in the minor unit of the order's currency.
+    total_minor: Mapped[int] = mapped_column(BigInteger)
+
+    # Currency snapshot: it must remain unchanged for this order.
+    currency: Mapped[str] = mapped_column(
+        String(3),
+        default="NGN",
+        server_default="NGN",
+        nullable=False,
+    )
+
     status: Mapped[OrderStatus] = mapped_column(
         enum_column_type(OrderStatus, "order_status"),
         default=OrderStatus.PENDING,
         server_default=OrderStatus.PENDING.value,
-    )
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=None
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        nullable=False,
     )
 
-    tickets: Mapped[list["Ticket"]] = relationship(order_by="Ticket.id")
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    # Set only when a verified payment has been fulfilled.
+    paid_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    tickets: Mapped[list["Ticket"]] = relationship(
+        back_populates="order",
+        order_by="Ticket.id",
+    )

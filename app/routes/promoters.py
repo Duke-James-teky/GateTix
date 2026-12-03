@@ -3,19 +3,32 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.core.dependencies import AdminUser, CurrentUser, DbSession, require_admin
+from app.core.dependencies import (
+    AdminUser,
+    CurrentUser,
+    DbSession,
+    OrganiserUser,
+    OwnedEvent,
+    require_admin,
+)
 from app.models.enums import ApplicationStatus
 from app.routes.responses import CONFLICT, FORBIDDEN, NOT_FOUND, UNAUTHORIZED
 from app.schemas.pagination import Page
 from app.schemas.promoter import (
+    AttributedOrderRead,
+    CommissionRead,
+    EventPromoterPerformanceRead,
     PromoterApplicationDecision,
     PromoterApplicationRead,
+    PromoterLinkCreate,
+    PromoterLinkRead,
+    PromoterStatusRead,
 )
 from app.services import promoter_service
 from app.utils.pagination import PageQuery
 
 
-router = APIRouter(prefix="/promoters", tags=["Promoters"])
+router = APIRouter(prefix="/promoters", tags=["GateTix Agents"])
 
 
 @router.post(
@@ -80,3 +93,142 @@ def review_promoter_application(
     return promoter_service.review_promoter_application(
         db, application_id, admin, decision
     )
+
+
+
+@router.post(
+    "/events/{event_id}/links",
+    response_model=PromoterLinkRead,
+    status_code=201,
+    summary="Create an event promoter link",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def create_event_promoter_link(
+    data: PromoterLinkCreate,
+    event: OwnedEvent,
+    organiser: OrganiserUser,
+    db: DbSession,
+):
+    return promoter_service.create_promoter_link(db, event, organiser, data)
+
+
+@router.get(
+    "/events/{event_id}/links",
+    response_model=list[PromoterLinkRead],
+    summary="List promoter links for an event",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def list_event_promoter_links(
+    event: OwnedEvent,
+    organiser: OrganiserUser,
+    db: DbSession,
+):
+    return promoter_service.list_event_promoter_links(db, event, organiser)
+
+
+@router.get(
+    "/me/links",
+    response_model=list[PromoterLinkRead],
+    summary="List my promoter links",
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_my_promoter_links(current_user: CurrentUser, db: DbSession):
+    return promoter_service.list_my_promoter_links(db, current_user)
+
+
+@router.patch(
+    "/links/{link_id}/deactivate",
+    response_model=PromoterLinkRead,
+    summary="Deactivate an event promoter link",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def deactivate_promoter_link(
+    link_id: int,
+    organiser: OrganiserUser,
+    db: DbSession,
+):
+    return promoter_service.deactivate_promoter_link(db, link_id, organiser)
+
+
+@router.get(
+    "/me/commissions",
+    response_model=list[CommissionRead],
+    summary="View my promoter commissions",
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_my_commissions(current_user: CurrentUser, db: DbSession):
+    return promoter_service.list_my_commissions(db, current_user)
+
+
+@router.get(
+    "/me",
+    response_model=PromoterStatusRead,
+    summary="My GateTix Agents status",
+    description=(
+        "Your own promoter standing: whether you are approved, the status of "
+        "your latest application, how many referral links you have and how "
+        "many orders your links brought in."
+    ),
+    responses={**UNAUTHORIZED},
+)
+def my_promoter_status(current_user: CurrentUser, db: DbSession):
+    return promoter_service.promoter_status(db, current_user)
+
+
+@router.get(
+    "/me/attributed-orders",
+    response_model=Page[AttributedOrderRead],
+    summary="Orders my referral links brought in",
+    description=(
+        "Approved promoters only. Every order attributed to one of your links, "
+        "newest first, with the commission recorded for it. An order shows a "
+        "commission only after a *verified* successful payment; a still-pending "
+        "or refunded order is listed without one."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_my_attributed_orders(
+    current_user: CurrentUser,
+    db: DbSession,
+    page_params: PageQuery,
+):
+    return promoter_service.list_attributed_orders(
+        db, current_user, page_params
+    )
+
+
+@router.get(
+    "/events/{event_id}/performance",
+    response_model=EventPromoterPerformanceRead,
+    summary="Referral performance for one of my events",
+    description=(
+        "Owning organiser only. Per referral link: attributed orders, paid and "
+        "refunded orders, revenue and commission, all in the event's currency "
+        "and in minor units."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def event_promoter_performance(
+    event: OwnedEvent,
+    organiser: OrganiserUser,
+    db: DbSession,
+):
+    return promoter_service.event_promoter_performance(db, event, organiser)
+
+
+@router.patch(
+    "/links/{link_id}/activate",
+    response_model=PromoterLinkRead,
+    summary="Re-activate an event promoter link",
+    description=(
+        "Owning organiser only. Turning a link back on never deletes the "
+        "attributions or commission already recorded against it."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def activate_promoter_link(
+    link_id: int,
+    organiser: OrganiserUser,
+    db: DbSession,
+):
+    return promoter_service.activate_promoter_link(db, link_id, organiser)

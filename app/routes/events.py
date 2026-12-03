@@ -1,9 +1,11 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, File, Query, UploadFile, status
 from pydantic import AwareDatetime
 
+from app.core.config import get_settings
 from app.core.dependencies import DbSession, OrganiserUser, OwnedEvent
+from app.core.rate_limit import upload_limit
 from app.routes.responses import (
     BAD_REQUEST,
     CONFLICT,
@@ -11,7 +13,14 @@ from app.routes.responses import (
     NOT_FOUND,
     UNAUTHORIZED,
 )
-from app.schemas.event import EventCreate, EventDetail, EventRead, EventUpdate
+from app.models.enums import EventStatus
+from app.schemas.event import (
+    EventCreate,
+    EventDetail,
+    EventOrderRead,
+    EventRead,
+    EventUpdate,
+)
 from app.schemas.pagination import Page
 from app.schemas.ticket_tier import TierCreate, TierRead
 from app.services import event_service, refund_service, tier_service
@@ -23,12 +32,15 @@ router = APIRouter(prefix="/events", tags=["Events"])
 @router.get(
     "",
     response_model=Page[EventRead],
-    summary="Browse upcoming events",
+    summary="Browse events",
     description=(
-        "Open to everyone. Lists published events that have not started yet, soonest "
-        "first, one page at a time. Filter by city, category and start-time range. "
-        "City and category match the whole word, ignoring capital letters. "
-        "Write times in UTC with a Z, for example `2027-01-01T00:00:00Z`."
+        "Open to everyone. Lists published public events one page at a time. "
+        "Use `period=upcoming` (default), `period=past` for the archive, or "
+        "`period=all`. Unlisted events are reachable only by their direct "
+        "link. Filter by city, category and start-time range. City and "
+        "category match the whole word, ignoring capital "
+        "letters. Write times in UTC with a Z, for example "
+        "`2027-01-01T00:00:00Z`."
     ),
     responses={**BAD_REQUEST},
 )
@@ -41,6 +53,10 @@ def list_events(
     category: Annotated[
         str | None, Query(description="Only events in this category", examples=["music"])
     ] = None,
+    period: Annotated[
+        Literal["upcoming", "past", "all"],
+        Query(description="Upcoming events (default), the past archive, or all events"),
+    ] = "upcoming",
     starts_after: Annotated[
         AwareDatetime | None,
         Query(description="Only events starting at or after this time", examples=["2027-01-01T00:00:00Z"]),
@@ -51,8 +67,29 @@ def list_events(
     ] = None,
 ):
     return event_service.list_events(
-        db, page_params, city, category, starts_after, starts_before
+        db, page_params, city, category, period, starts_after, starts_before
     )
+
+
+@router.get(
+    "/mine",
+    response_model=Page[EventRead],
+    summary="List my events as an organiser",
+    description=(
+        "Organisers only. Every event you own, drafts and cancelled events "
+        "included, newest event date first. Optionally filter by status."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_my_events(
+    organiser: OrganiserUser,
+    db: DbSession,
+    page_params: PageQuery,
+    status: Annotated[
+        EventStatus | None, Query(description="Only events with this status")
+    ] = None,
+):
+    return event_service.list_my_events(db, organiser, page_params, status)
 
 
 @router.post(
@@ -60,7 +97,10 @@ def list_events(
     response_model=EventRead,
     status_code=status.HTTP_201_CREATED,
     summary="Create a draft event",
-    description="Organisers only. The event starts as a draft and is invisible to attendees until published.",
+    description=(
+        "Organisers only. The event starts as a draft and is invisible to "
+        "attendees until published."
+    ),
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
 def create_event(data: EventCreate, organiser: OrganiserUser, db: DbSession):
@@ -72,8 +112,8 @@ def create_event(data: EventCreate, organiser: OrganiserUser, db: DbSession):
     response_model=EventDetail,
     summary="Get one event with its ticket tiers",
     description=(
-        "Open to everyone. Only published events are visible. Each tier shows how "
-        "many tickets remain."
+        "Open to everyone. Only published events are visible. Each tier shows "
+        "how many tickets remain."
     ),
     responses={**NOT_FOUND},
 )
@@ -81,11 +121,44 @@ def get_event(event_id: int, db: DbSession):
     return event_service.get_public_event(db, event_id)
 
 
+@router.get(
+    "/{event_id}/manage",
+    response_model=EventDetail,
+    summary="Get one of my events for management",
+    description=(
+        "Owning organiser only. Returns the event and its tiers whatever the "
+        "event's status, so drafts can be edited and published from the "
+        "dashboard."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def get_managed_event(event: OwnedEvent, db: DbSession):
+    return event_service.get_owned_event_detail(db, event)
+
+
+@router.get(
+    "/{event_id}/orders",
+    response_model=Page[EventOrderRead],
+    summary="List orders placed for one of my events",
+    description=(
+        "Owning organiser only. Newest first, with the attendee's name and "
+        "email, the tier bought and the ticket codes in the order."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def list_event_orders(event: OwnedEvent, db: DbSession, page_params: PageQuery):
+    return event_service.list_event_orders(db, event, page_params)
+
+
 @router.patch(
     "/{event_id}",
     response_model=EventRead,
     summary="Update an event",
-    description="Owning organiser only. Send just the fields you want to change. Cancelled and suspended events cannot be edited.",
+    description=(
+        "Owning organiser only. Send just the fields you want to change. "
+        "Cancelled and suspended events cannot be edited. Attendees with paid "
+        "tickets are notified about material changes."
+    ),
     responses={**BAD_REQUEST, **UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
 )
 def update_event(data: EventUpdate, event: OwnedEvent, db: DbSession):
@@ -96,7 +169,10 @@ def update_event(data: EventUpdate, event: OwnedEvent, db: DbSession):
     "/{event_id}/publish",
     response_model=EventRead,
     summary="Publish an event",
-    description="Owning organiser only. The event must be a draft and have at least one ticket tier.",
+    description=(
+        "Owning organiser only. The event must be a draft and have at least "
+        "one ticket tier. Followers of the organiser are notified."
+    ),
     responses={**BAD_REQUEST, **UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
 )
 def publish_event(event: OwnedEvent, db: DbSession):
@@ -104,12 +180,27 @@ def publish_event(event: OwnedEvent, db: DbSession):
 
 
 @router.post(
+    "/{event_id}/unpublish",
+    response_model=EventRead,
+    summary="Unpublish an event",
+    description=(
+        "Owning organiser only. The event goes back to draft: it disappears "
+        "from browsing and takes no new reservations, but tickets already "
+        "sold stay valid."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def unpublish_event(event: OwnedEvent, db: DbSession):
+    return event_service.unpublish_event(db, event)
+
+
+@router.post(
     "/{event_id}/cancel",
     response_model=EventRead,
     summary="Cancel an event and refund everyone",
     description=(
-        "Owning organiser only. Every paid order is refunded automatically, unpaid "
-        "reservations are released, and the event is marked cancelled. "
+        "Owning organiser only. Every paid order is refunded automatically, "
+        "unpaid reservations are released, and the event is marked cancelled. "
         "This cannot be undone."
     ),
     responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
@@ -118,12 +209,53 @@ def cancel_event(event: OwnedEvent, db: DbSession):
     return refund_service.cancel_event(db, event)
 
 
+@router.put(
+    "/{event_id}/poster",
+    response_model=EventRead,
+    summary="Upload an event poster",
+    description=(
+        "Owning organiser only. JPEG, PNG or WebP within the configured size "
+        "limit. The server uploads it to Cloudinary and replaces the previous "
+        "poster."
+    ),
+    dependencies=[upload_limit],
+    responses={
+        **BAD_REQUEST,
+        **UNAUTHORIZED,
+        **FORBIDDEN,
+        **NOT_FOUND,
+        503: {"description": "Image storage is not configured"},
+    },
+)
+async def upload_poster(
+    event: OwnedEvent,
+    db: DbSession,
+    file: UploadFile = File(description="The poster image"),
+):
+    data = await file.read(get_settings().media_max_upload_bytes + 1)
+
+    return event_service.set_poster(db, event, data, file.content_type)
+
+
+@router.delete(
+    "/{event_id}/poster",
+    response_model=EventRead,
+    summary="Remove an event poster",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def delete_poster(event: OwnedEvent, db: DbSession):
+    return event_service.remove_poster(db, event)
+
+
 @router.post(
     "/{event_id}/tiers",
     response_model=TierRead,
     status_code=status.HTTP_201_CREATED,
     summary="Add a ticket tier to an event",
-    description="Owning organiser only. Prices are whole kobo (1 naira = 100 kobo). A price of 0 makes the tier free.",
+    description=(
+        "Owning organiser only. Prices are whole minor units (1 naira = 100 "
+        "kobo). A price of 0 makes the tier free."
+    ),
     responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
 )
 def add_tier(data: TierCreate, event: OwnedEvent, db: DbSession):

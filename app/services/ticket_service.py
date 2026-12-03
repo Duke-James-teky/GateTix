@@ -6,6 +6,7 @@ from app.models.enums import OrderStatus
 from app.models.order import Order
 from app.models.ticket import Ticket
 from app.models.user import User
+from app.services.order_info import attach_ticket_event_info
 from app.utils.pagination import PageParams, paginate
 from app.utils.ticket_codes import generate_ticket_code
 
@@ -42,4 +43,6 @@ def list_my_tickets(db: Session, buyer: User, params: PageParams) -> dict:
         .where(Order.attendee_id == buyer.id)
         .order_by(Ticket.id.desc())
     )
-    return paginate(db, query, params)
+    page = paginate(db, query, params)
+    attach_ticket_event_info(db, page["items"])
+    return page

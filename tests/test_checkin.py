@@ -1,4 +1,6 @@
+
 from datetime import datetime, timedelta, timezone
+
 from app.models.growth import EventTeamMember
 import pytest
 
@@ -23,12 +25,16 @@ def make_paid_order(db, event, tier, attendee, quantity=1):
         tier_id=tier.id,
         event_id=event.id,
         quantity=quantity,
-        total_kobo=tier.price_kobo * quantity,
+        total_minor=tier.price_minor * quantity,
+        currency=event.currency,
         status=OrderStatus.PAID,
     )
     db.add(order)
     db.flush()
-    tickets = [Ticket(order_id=order.id, code=generate_ticket_code()) for _ in range(quantity)]
+    tickets = [
+        Ticket(order_id=order.id, code=generate_ticket_code())
+        for _ in range(quantity)
+    ]
     db.add_all(tickets)
     tier.sold += quantity
     db.commit()
@@ -159,12 +165,13 @@ def test_the_sales_report_counts_sold_checked_in_and_revenue(
     assert response.status_code == 200
     body = response.json()
     assert body["event_id"] == event.id
+    assert body["currency"] == event.currency
     row = body["tiers"][0]
     assert (row["name"], row["sold"], row["remaining"], row["checked_in"]) == ("Regular", 5, 5, 1)
-    assert row["revenue_kobo"] == 5 * tier.price_kobo
+    assert row["revenue_minor"] == 5 * tier.price_minor
     assert body["total_sold"] == 5
     assert body["total_checked_in"] == 1
-    assert body["total_revenue_kobo"] == 5 * tier.price_kobo
+    assert body["total_revenue_minor"] == 5 * tier.price_minor
 
 
 def test_only_the_owning_organiser_can_see_the_report(client, auth, make_user, gate):

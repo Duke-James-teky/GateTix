@@ -14,6 +14,7 @@ from app.models.event import Event
 from app.models.growth import EventTeamMember
 from app.models.user import User
 from app.schemas.crew import CrewRole
+from app.services import email_templates, notification_service
 from app.services.audit_service import log_event_action
 
 
@@ -117,6 +118,25 @@ def invite_member(
             "invited_user_id": user_id,
             "role": role,
         },
+    )
+
+    notification_service.notify(
+        db,
+        user_id=user_id,
+        notification_type="crew.invitation",
+        title=f"You are invited to join the {event.title} team",
+        body=(
+            f"{actor.name} invited you to join this event as {role}. "
+            "Open your GateTix invitations to accept or decline."
+        ),
+        resource_type="event",
+        resource_id=event_id,
+        email=email_templates.crew_invitation(
+            invitee.name,
+            event.title,
+            actor.name,
+            role,
+        ),
     )
 
     _commit(db)

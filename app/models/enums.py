@@ -1,15 +1,20 @@
+
 from enum import StrEnum
+
 from sqlalchemy import Enum as SAEnum
+
 
 class UserRole(StrEnum):
     ATTENDEE = "attendee"
     ORGANISER = "organiser"
     ADMIN = "admin"
 
+
 class ApplicationStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+
 
 class EventStatus(StrEnum):
     DRAFT = "draft"
@@ -17,19 +22,36 @@ class EventStatus(StrEnum):
     CANCELLED = "cancelled"
     SUSPENDED = "suspended"
 
+
 class OrderStatus(StrEnum):
     PENDING = "pending"
     PAID = "paid"
     EXPIRED = "expired"
     REFUNDED = "refunded"
 
+
 class TicketStatus(StrEnum):
     VALID = "valid"
     USED = "used"
     REFUNDED = "refunded"
 
+
+class PaymentStatus(StrEnum):
+    PENDING = "pending"
+    SUCCESSFUL = "successful"
+    FAILED = "failed"
+    ABANDONED = "abandoned"
+
+
+class RefundStatus(StrEnum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    SUCCESSFUL = "successful"
+    FAILED = "failed"
+
+
 def enum_column_type(enum_class: type[StrEnum], name: str) -> SAEnum:
-    """column type that stores an enum as a short text valued"""
+    """Column type that stores enum values as short text."""
     return SAEnum(
         enum_class,
         name=name,

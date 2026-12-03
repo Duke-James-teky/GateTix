@@ -73,6 +73,26 @@ def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+def get_optional_user(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(bearer_scheme),
+    ],
+    db: DbSession,
+) -> User | None:
+    """Return the logged-in user, or None for an anonymous visitor."""
+    if credentials is None:
+        return None
+
+    try:
+        return get_current_user(credentials, db)
+    except (UnauthorizedError, ForbiddenError):
+        return None
+
+
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]
+
+
 def require_roles(*allowed_roles: UserRole) -> Callable[..., User]:
     """Require one of the specified global user roles."""
 
@@ -207,6 +227,11 @@ def require_event_crew_roles(
 CheckInEvent = Annotated[
     Event,
     Depends(require_event_crew_roles("manager", "checkin")),
+]
+
+EventManageAccess = Annotated[
+    Event,
+    Depends(require_event_crew_roles("manager")),
 ]
 
 EventReportAccess = Annotated[

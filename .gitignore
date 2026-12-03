@@ -12,3 +12,25 @@ venv/
 .idea/
 .vscode/
 *.egg-info/
+
+# Local diagnostics and generated artifacts
+*.log
+*.err
+openapi.json
+out.txt
+err.txt
+probe.*.err
+debug.*.err
+verify_*.err
+
+# Temporary investigation scripts and downloaded helper dependencies
+scripts/_deps/
+scripts/probe_*.py
+scripts/dump_*.py
+scripts/debug_*.py
+scripts/inspect_admin.py
+scripts/list_admin_routes.py
+scripts/upload_dummy.png
+scripts/ probe_*.py
+scripts/dump *.py
+scripts/verify_*.py

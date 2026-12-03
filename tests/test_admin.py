@@ -1,3 +1,4 @@
+
 import pytest
 
 from app.models.enums import EventStatus, UserRole
@@ -180,8 +181,9 @@ def test_stats_count_events_and_only_paid_orders(
     organiser = make_user(UserRole.ORGANISER)
     event = make_event(organiser)
     make_event(organiser)
-    tier = make_tier(event, quantity=10, price_kobo=500000)
+    tier = make_tier(event, quantity=10, price_minor=500000)
     keeper, refunded, waiting = make_user(), make_user(), make_user()
+
     buy(client, auth(keeper), tier.id, quantity=2)
     order = buy(client, auth(refunded), tier.id)
     refund = client.post(f"{API}/orders/{order['id']}/refund", headers=auth(refunded))
@@ -194,5 +196,7 @@ def test_stats_count_events_and_only_paid_orders(
     assert response.json() == {
         "total_events": 2,
         "tickets_sold": 2,
-        "total_revenue_kobo": 1000000,
+        "revenue_by_currency_minor": {
+            "NGN": 1000000,
+        },
     }

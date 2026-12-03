@@ -8,6 +8,7 @@ from app.models.organiser_application import OrganiserApplication
 from app.models.user import User
 from app.schemas.admin import OrganiserDecision
 from app.schemas.organiser import OrganiserApplicationCreate
+from app.services import email_templates, notification_service
 from app.utils.pagination import PageParams, paginate
 
 
@@ -67,10 +68,34 @@ def review_application(
     application.status = ApplicationStatus(decision.status)
     application.reviewed_by = admin.id
 
-    if application.status == ApplicationStatus.APPROVED:
-        applicant = db.get(User, application.user_id)
-        if applicant is not None:
-            applicant.role = UserRole.ORGANISER
+    applicant = db.get(User, application.user_id)
+    approved = application.status == ApplicationStatus.APPROVED
+
+    if applicant is not None and approved:
+        applicant.role = UserRole.ORGANISER
+
+    if applicant is not None:
+        notification_service.notify(
+            db,
+            user_id=applicant.id,
+            notification_type="organiser.decision",
+            title=(
+                "Your organiser application was approved"
+                if approved
+                else "Your organiser application was reviewed"
+            ),
+            body=(
+                f"Your application for {application.organisation_name} was "
+                + ("approved." if approved else "not approved this time.")
+            ),
+            resource_type="organiser_application",
+            resource_id=application.id,
+            email=email_templates.organiser_decision(
+                applicant.name,
+                application.organisation_name,
+                approved,
+            ),
+        )
 
     db.commit()
     return application

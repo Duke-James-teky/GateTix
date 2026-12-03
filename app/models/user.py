@@ -32,3 +32,7 @@ class User(Base):
         server_default=text("false"),
         nullable=False,
     )
+
+    # Organiser profile image uploaded through Cloudinary.
+    avatar_url: Mapped[str | None] = mapped_column(String(512))
+    avatar_public_id: Mapped[str | None] = mapped_column(String(255))

@@ -1,3 +1,4 @@
+
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -30,12 +31,15 @@ def run_concurrently(tasks):
             results[index] = ("ok", task(session))
         except AppError as error:
             results[index] = ("error", error.message)
-        except Exception as error:  # a crash is a bug, and the test will show it
+        except Exception as error:
             results[index] = ("crash", repr(error))
         finally:
             session.close()
 
-    threads = [threading.Thread(target=runner, args=(i, t)) for i, t in enumerate(tasks)]
+    threads = [
+        threading.Thread(target=runner, args=(i, task))
+        for i, task in enumerate(tasks)
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -133,7 +137,8 @@ def test_two_gate_staff_scanning_the_same_ticket_cannot_both_get_valid(
         tier_id=tier.id,
         event_id=event.id,
         quantity=1,
-        total_kobo=tier.price_kobo,
+        total_minor=tier.price_minor,
+        currency=event.currency,
         status=OrderStatus.PAID,
     )
     db.add(order)
