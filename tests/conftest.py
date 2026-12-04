@@ -105,7 +105,7 @@ def clean_tables(database):
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE payment_webhook_events, tickets, orders, "
+                "TRUNCATE subscription_plans, payment_webhook_events, tickets, orders, "
                 "ticket_tiers, "
                 "organiser_applications, events, users "
                 "RESTART IDENTITY CASCADE"
