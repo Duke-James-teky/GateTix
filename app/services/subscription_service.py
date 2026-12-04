@@ -722,6 +722,14 @@ def settle_payment(
     if plan is None:
         raise NotFoundError("Subscription plan not found")
 
+    if provider_data is None:
+        if payment.provider != SIMULATED or get_settings().payment_mode != SIMULATED:
+            raise ConflictError(
+                "A subscription can only be activated after provider verification."
+            )
+    elif payment.provider != PAYSTACK:
+        raise ConflictError("This subscription payment does not use Paystack.")
+
     if payment.status == "successful":
         if subscription.status == "cancelled":
             raise ConflictError(
