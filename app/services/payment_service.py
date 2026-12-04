@@ -45,6 +45,7 @@ from app.models.payments import (
 )
 from app.models.ticket import Ticket
 from app.models.ticket_tier import TicketTier
+from app.models.subscriptions import SubscriptionPayment
 from app.models.user import User
 from app.services import email_templates, notification_service, paystack_service
 from app.services.promoter_service import record_commission_for_verified_payment
@@ -795,8 +796,26 @@ def _handle_charge_success(db: Session, data: dict) -> str:
     )
 
     if payment is None:
-        logger.warning("Webhook references an unknown payment")
-        return "unknown_reference"
+        # Subscription checkouts share the same signed Paystack webhook. They
+        # are verified independently and activated through the subscription
+        # service, so a closed browser tab cannot leave a paid plan pending.
+        subscription_payment = db.scalar(
+            select(SubscriptionPayment).where(
+                SubscriptionPayment.reference == reference
+            )
+        )
+        if subscription_payment is None:
+            logger.warning("Webhook references an unknown payment")
+            return "unknown_reference"
+
+        if subscription_payment.status == "successful":
+            return "already_processed"
+
+        verified = paystack_service.verify_transaction(reference)
+        from app.services.subscription_service import settle_payment
+
+        settle_payment(db, subscription_payment, verified)
+        return "subscription_activated"
 
     if payment.status == PaymentStatus.SUCCESSFUL.value:
         return "already_processed"
