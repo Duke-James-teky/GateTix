@@ -707,14 +707,22 @@ def settle_payment(
     if plan is None:
         raise NotFoundError("Subscription plan not found")
 
-    if payment.status == "successful" and subscription.status == "active":
-        return subscription
+    if payment.status == "successful":
+        if subscription.status == "cancelled":
+            raise ConflictError(
+                "This payment was received after the subscription was cancelled. "
+                "It has not activated the plan. Please contact support."
+            )
+        if subscription.status == "active":
+            return subscription
 
     now = _now()
 
     if provider_data is not None:
-        if paystack_service.transaction_status(provider_data) != "successful":
-            payment.status = "failed"
+        provider_status = paystack_service.transaction_status(provider_data)
+        if provider_status != "successful":
+            if provider_status in {"failed", "abandoned"}:
+                payment.status = provider_status
             payment.gateway_response = (
                 str(provider_data.get("gateway_response") or "Payment not completed")[:255]
             )
@@ -739,6 +747,26 @@ def settle_payment(
         str((provider_data or {}).get("channel") or "")[:40] or payment.channel
     )
     payment.gateway_response = payment.gateway_response or "Payment verified"
+
+    # Preserve a verified late payment for reconciliation, but never reactivate
+    # a subscription that the account holder has already cancelled.
+    if subscription.status == "cancelled":
+        _log_event(
+            db,
+            subscription=subscription,
+            user_id=subscription.user_id,
+            audience=subscription.audience,
+            event_type="payment_after_cancellation",
+            detail=(
+                f"Payment {payment.reference} was verified after cancellation. "
+                "Subscription was not reactivated; support reconciliation is required."
+            ),
+        )
+        db.commit()
+        raise ConflictError(
+            "Payment was completed after cancellation. Your plan was not activated. "
+            "Please contact GateTix support for reconciliation."
+        )
 
     started = payment.period_start
     # An upgrade starts now; a renewal starts when the paid period ends.
@@ -940,6 +968,10 @@ def verify_subscription_payment(
         subscription = db.get(UserSubscription, payment.subscription_id)
         if subscription is None:
             raise NotFoundError("Subscription not found")
+        if subscription.status == "cancelled":
+            raise ConflictError(
+                "This payment was received after cancellation. Please contact support."
+            )
         return subscription_read(db, subscription)
 
     if payment.provider == SIMULATED:
@@ -1083,10 +1115,24 @@ def cancel_subscription(
     if subscription.status == "pending":
         subscription.status = "cancelled"
         subscription.ended_at = now
+        pending_payments = db.scalars(
+            select(SubscriptionPayment)
+            .where(
+                SubscriptionPayment.subscription_id == subscription.id,
+                SubscriptionPayment.status == "pending",
+            )
+            .with_for_update()
+        )
+        for payment in pending_payments:
+            payment.status = "abandoned"
+            payment.gateway_response = (
+                "Checkout cancelled by the account holder before verification."
+            )
     elif immediate:
         subscription.status = "cancelled"
         subscription.ended_at = now
         subscription.cancelled_at = now
+        subscription.cancel_at_period_end = False
         balance = _ensure_balance(db, user.id, subscription.audience)
         balance.allowance = 0
         balance.used = 0
