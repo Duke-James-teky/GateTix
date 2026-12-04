@@ -537,3 +537,44 @@ def test_verified_amount_mismatch_is_recorded_but_never_activates_plan(
     overview = client.get(f"{API}/subscriptions/me", headers=headers)
     assert overview.status_code == 200
     assert overview.json()["attendee"] is None
+
+
+
+def test_builtin_free_plan_cannot_be_made_paid_or_deactivated(
+    client, make_user, auth
+):
+    admin = make_user(role=UserRole.ADMIN)
+    headers = auth(admin)
+    seeded = client.post(
+        f"{API}/admin/subscriptions/seed-defaults", headers=headers
+    )
+    assert seeded.status_code == 200
+    free_plan = next(
+        plan for plan in seeded.json() if plan["code"] == "attendee_free"
+    )
+
+    paid = client.patch(
+        f"{API}/admin/subscriptions/plans/{free_plan['id']}",
+        headers=headers,
+        json={"price_minor": 500000},
+    )
+    assert paid.status_code == 409
+
+    inactive = client.patch(
+        f"{API}/admin/subscriptions/plans/{free_plan['id']}",
+        headers=headers,
+        json={"is_active": False},
+    )
+    assert inactive.status_code == 409
+
+    reserved = client.post(
+        f"{API}/admin/subscriptions/plans",
+        headers=headers,
+        json={
+            "code": "organiser_starter",
+            "audience": "organiser",
+            "name": "Fake Starter",
+            "price_minor": 100000,
+        },
+    )
+    assert reserved.status_code == 409
