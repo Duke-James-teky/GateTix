@@ -791,6 +791,9 @@ def settle_payment(
     # Preserve a verified late payment for reconciliation, but never reactivate
     # a subscription that the account holder has already cancelled.
     if subscription.status == "cancelled":
+        payment.gateway_response = (
+            "Payment verified after cancellation; manual reconciliation required"
+        )
         _log_event(
             db,
             subscription=subscription,
