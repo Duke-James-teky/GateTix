@@ -697,6 +697,9 @@ def settle_payment(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if payment is None:
+        raise NotFoundError("Subscription payment not found")
+
     subscription = db.scalar(
         select(UserSubscription)
         .where(UserSubscription.id == payment.subscription_id)
@@ -706,6 +709,14 @@ def settle_payment(
 
     if subscription is None:
         raise NotFoundError("Subscription not found")
+
+    # Serialize simultaneous checkouts for one account so two different paid
+    # plans cannot both pass the active-subscription replacement step.
+    db.scalar(
+        select(User)
+        .where(User.id == subscription.user_id)
+        .with_for_update()
+    )
 
     plan = db.get(SubscriptionPlan, subscription.plan_id)
     if plan is None:
@@ -734,14 +745,34 @@ def settle_payment(
             raise ConflictError("The payment has not been completed yet")
 
         if not _money_matches(payment, provider_data):
-            payment.status = "failed"
-            payment.gateway_response = "Provider amount, currency or reference mismatch"
+            # Paystack has confirmed that money moved, even though the
+            # transaction details do not match our expected charge. Keep the
+            # payment recorded as successful for manual reconciliation; never
+            # activate the subscription from a mismatched charge.
+            payment.status = "successful"
+            payment.verified_at = payment.verified_at or now
+            payment.paid_at = payment.paid_at or now
+            payment.gateway_response = (
+                "Verified provider payment mismatch; manual reconciliation required"
+            )
+            _log_event(
+                db,
+                subscription=subscription,
+                user_id=subscription.user_id,
+                audience=subscription.audience,
+                event_type="payment_mismatch",
+                detail=(
+                    f"Payment {payment.reference} was successful but its amount, "
+                    "currency or reference did not match the subscription."
+                ),
+            )
             db.commit()
             logger.error(
                 "Subscription payment %s did not match its record", payment.reference
             )
             raise ConflictError(
-                "The payment details do not match this subscription. Please contact support."
+                "Payment was received, but its details do not match this subscription. "
+                "Your plan was not activated. Please contact support."
             )
 
     if subscription.status == "cancelled" and provider_data is None:
@@ -980,6 +1011,11 @@ def verify_subscription_payment(
         if subscription.status == "cancelled":
             raise ConflictError(
                 "This payment was received after cancellation. Please contact support."
+            )
+        if subscription.status != "active":
+            raise ConflictError(
+                "Payment is recorded, but the subscription was not activated. "
+                "Please contact support for reconciliation."
             )
         return subscription_read(db, subscription)
 
