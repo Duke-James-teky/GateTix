@@ -323,3 +323,50 @@ def test_paystack_pending_verification_does_not_mark_payment_failed(
     payment_rows = client.get(f"{API}/subscriptions/payments", headers=headers)
     assert payment_rows.status_code == 200
     assert payment_rows.json()[0]["status"] == "pending"
+
+
+
+def test_immediately_cancelled_subscription_cannot_be_renewed(
+    client, make_user, auth
+):
+    admin = make_user(role=UserRole.ADMIN)
+    plan_response = client.post(
+        f"{API}/admin/subscriptions/plans",
+        headers=auth(admin),
+        json={
+            "code": "attendee_cancel_renew_test",
+            "audience": "attendee",
+            "name": "Cancel Renewal Test",
+            "price_minor": 150000,
+            "annual_price_minor": 1500000,
+            "currency": "NGN",
+            "rank": 1,
+        },
+    )
+    assert plan_response.status_code == 201
+
+    attendee = make_user(role=UserRole.ATTENDEE)
+    headers = auth(attendee)
+    started = client.post(
+        f"{API}/subscriptions/start",
+        headers=headers,
+        json={"plan_code": "attendee_cancel_renew_test", "billing_period": "monthly"},
+    )
+    assert started.status_code == 200
+    subscription_id = started.json()["subscription"]["id"]
+
+    cancelled = client.post(
+        f"{API}/subscriptions/{subscription_id}/cancel",
+        headers=headers,
+        json={"immediate": True},
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["cancel_at_period_end"] is False
+
+    renewed = client.post(
+        f"{API}/subscriptions/{subscription_id}/renew",
+        headers=headers,
+    )
+    assert renewed.status_code == 409
+    assert "start a new subscription" in renewed.json()["detail"].lower()
