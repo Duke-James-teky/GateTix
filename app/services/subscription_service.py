@@ -629,22 +629,10 @@ def _activate(
     now = _now()
     days = _period_days(subscription.billing_period)
 
+    # New purchases begin when the provider confirms payment. Renewals pass
+    # the existing period end as the start and therefore extend without
+    # overlapping or prematurely ending the paid period.
     start = _aware(started) or now
-    # Renewals continue from the end of the current period, never overlapping it.
-    if subscription.status != "active":
-        existing = db.scalar(
-            select(UserSubscription).where(
-                UserSubscription.user_id == subscription.user_id,
-                UserSubscription.audience == subscription.audience,
-                UserSubscription.status == "active",
-                UserSubscription.id != subscription.id,
-                UserSubscription.current_period_end.is_not(None),
-            )
-        )
-        if existing is not None:
-            existing_end = _aware(existing.current_period_end)
-            if existing_end is not None and existing_end > start:
-                start = existing_end
 
     _end_active(
         db,
@@ -832,10 +820,9 @@ def settle_payment(
             "Please contact GateTix support for reconciliation."
         )
 
-    started = payment.period_start
-    # An upgrade starts now; a renewal starts when the paid period ends.
-    if subscription.status == "pending":
-        started = payment.period_start
+    # Initial purchases start when payment is verified; renewals on an
+    # already-active subscription start at the next paid period boundary.
+    started = payment.period_start if subscription.status == "active" else now
 
     _activate(db, subscription, plan, started=started)
     # Keep the amount and currency that this exact checkout paid, even if an
