@@ -46,6 +46,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="GateTix API",
     debug=settings.environment.strip().lower() in {"development", "test"},
+    # FastAPI 0.165.x currently passes the OpenTelemetry logger provider
+    # positionally, while OpenTelemetry API 1.46+ makes it keyword-only.
+    # Disable only FastAPI's OpenTelemetry log recording to avoid the
+    # resulting get_logger() TypeError on every request.
+    telemetry={"logs": False},
     description=(
         "Backend API for an event ticketing platform. Organisers create events "
         "with ticket tiers, attendees reserve and buy tickets, and staff check "
