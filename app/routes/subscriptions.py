@@ -39,6 +39,7 @@ from app.schemas.subscriptions import (
 from app.services import ai_service, subscription_service
 from app.services.subscription_seed import ensure_default_plans
 from app.services.ai_service import AIProviderUnavailableError
+from app.services.audit_service import record_admin_action
 
 
 router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
@@ -206,6 +207,10 @@ def admin_create_plan(data: PlanCreate, admin: AdminUser, db: DbSession):
 
     plan = SubscriptionPlan(**values)
     db.add(plan)
+    record_admin_action(
+        db, actor_id=admin.id, action="subscription.plan_created",
+        target_type="subscription_plan", details={"code": plan.code, "audience": plan.audience}
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -223,8 +228,14 @@ def admin_update_plan(
     if plan is None:
         raise NotFoundError("Subscription plan not found")
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    for key, value in changes.items():
         setattr(plan, key, value)
+    record_admin_action(
+        db, actor_id=admin.id, action="subscription.plan_updated",
+        target_type="subscription_plan", target_id=plan.id,
+        details={"changed_fields": sorted(changes.keys())}
+    )
 
     db.commit()
     db.refresh(plan)
