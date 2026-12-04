@@ -17,7 +17,7 @@ from app.services.email_service import EmailDeliveryError, send_email
 
 logger = logging.getLogger(__name__)
 
-PASSWORD_RESET_EXPIRY_MINUTES = 10
+PASSWORD_RESET_EXPIRY_MINUTES = 30
 
 
 class InvalidPasswordResetTokenError(Exception):
@@ -78,10 +78,10 @@ def request_password_reset(db: Session, email: str) -> None:
     """
     Create and email a password reset token.
 
-    Every request rotates the token: the previous link is deleted in the same
-    transaction, so exactly one reset link is ever active for an account and a
-    user never has to wait for an old link to expire before asking for a new
-    one. The fresh token gets a full 10-minute lifetime.
+    Every request creates a separate token. Earlier unexpired links remain
+    usable until they expire or one reset succeeds. This avoids invalidating a
+    message that is delayed or opened after another reset email was requested.
+    Each token has a 30-minute lifetime and can be used only once.
 
     Abuse prevention lives on the endpoint (per-client rate limiting), because
     a per-account cooldown here would either leak which emails are registered
@@ -105,10 +105,12 @@ def request_password_reset(db: Session, email: str) -> None:
 
     now = _utc_now()
 
-    # Revoke every earlier reset token for this account, used or not, so the
-    # newest email is the only working link.
+    # Remove only expired links. Keep other unexpired links valid so email
+    # delivery order or a repeated request cannot invalidate the link a user
+    # is currently opening.
     db.query(PasswordResetToken).filter(
         PasswordResetToken.user_id == user.id,
+        PasswordResetToken.expires_at <= now,
     ).delete(synchronize_session=False)
 
     raw_token = secrets.token_urlsafe(48)
