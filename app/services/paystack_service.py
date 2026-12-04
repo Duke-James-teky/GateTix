@@ -15,6 +15,7 @@ import hmac
 import json
 import logging
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -52,8 +53,13 @@ class PaymentConfigurationError(AppError):
 
 
 def is_configured() -> bool:
-    """Return True when a Paystack secret key is configured."""
-    return bool(get_settings().paystack_secret_key)
+    """Return True only for a configured Paystack TEST secret key."""
+    settings = get_settings()
+    return (
+        settings.payment_mode == "test"
+        and bool(settings.paystack_secret_key)
+        and settings.paystack_secret_key.startswith("sk_test_")
+    )
 
 
 def provider_mode() -> str:
@@ -92,8 +98,14 @@ def to_provider_amount(amount_minor: int, currency: str) -> int:
 def _headers() -> dict[str, str]:
     settings = get_settings()
 
-    if not settings.paystack_secret_key:
-        raise PaymentConfigurationError()
+    if (
+        settings.payment_mode != "test"
+        or not settings.paystack_secret_key
+        or not settings.paystack_secret_key.startswith("sk_test_")
+    ):
+        raise PaymentConfigurationError(
+            "Only a Paystack test secret key is accepted. Live payments are disabled."
+        )
 
     return {
         "Authorization": f"Bearer {settings.paystack_secret_key}",
@@ -104,6 +116,16 @@ def _headers() -> dict[str, str]:
 def _request(method: str, path: str, payload: dict[str, Any] | None = None) -> dict:
     """Call Paystack and return its ``data`` object."""
     settings = get_settings()
+    parsed_base = urlparse(settings.paystack_base_url)
+    if (
+        parsed_base.scheme != "https"
+        or parsed_base.hostname != "api.paystack.co"
+        or parsed_base.username
+        or parsed_base.password
+    ):
+        raise PaymentConfigurationError(
+            "PAYSTACK_BASE_URL must be the official HTTPS Paystack API endpoint."
+        )
     url = settings.paystack_base_url.rstrip("/") + path
 
     try:
