@@ -114,3 +114,55 @@ def test_non_admin_cannot_manage_subscription_plans(client, make_user, auth):
         headers=auth(attendee),
     )
     assert response.status_code == 403
+
+def test_ai_concierge_deducts_one_credit_only_after_success(
+    client, make_user, auth, monkeypatch
+):
+    admin = make_user(role=UserRole.ADMIN)
+    plan_response = client.post(
+        f"{API}/admin/subscriptions/plans",
+        headers=auth(admin),
+        json={
+            "code": "attendee_ai_test",
+            "audience": "attendee",
+            "name": "AI Test",
+            "price_minor": 100000,
+            "annual_price_minor": 1000000,
+            "currency": "NGN",
+            "ai_credits_monthly": 8,
+            "capabilities": ["ai"],
+            "rank": 1,
+        },
+    )
+    assert plan_response.status_code == 201
+
+    attendee = make_user(role=UserRole.ATTENDEE)
+    headers = auth(attendee)
+    started = client.post(
+        f"{API}/subscriptions/start",
+        headers=headers,
+        json={"plan_code": "attendee_ai_test", "billing_period": "monthly"},
+    )
+    assert started.status_code == 200
+
+    monkeypatch.setattr(
+        "app.services.ai_service.generate_text",
+        lambda **kwargs: {
+            "text": "I can help you discover events on GateTix.",
+            "provider": "unit-test",
+            "model": "test-model",
+            "prompt_tokens": 12,
+            "completion_tokens": 9,
+        },
+    )
+
+    response = client.post(
+        f"{API}/subscriptions/ai/concierge",
+        headers=headers,
+        json={"message": "How do I find events?"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply"].startswith("I can help")
+    assert body["credits"]["remaining"] == 7
+    assert body["credits"]["used"] == 1
