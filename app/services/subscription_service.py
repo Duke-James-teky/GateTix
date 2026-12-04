@@ -1119,9 +1119,14 @@ def renew_subscription(
             "payment": pending_payment,
         }
     if pending_payment is not None:
+        created_at = _aware(pending_payment.created_at)
+        if created_at is not None and created_at > now - timedelta(minutes=10):
+            raise ConflictError(
+                "Your renewal checkout is still being prepared. Please retry shortly."
+            )
         pending_payment.status = "abandoned"
         pending_payment.gateway_response = (
-            "Previous renewal checkout was incomplete; a new attempt was started."
+            "Previous renewal checkout preparation expired; a new attempt was started."
         )
         db.flush()
 
