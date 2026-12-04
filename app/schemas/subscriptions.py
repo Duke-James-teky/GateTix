@@ -351,3 +351,8 @@ class SubscriptionRevenueRead(BaseModel):
     ai_credits_used: int = 0
     estimated_ai_cost_minor: int = 0
     estimated_cost_note: str = "Estimated from recorded token usage and the configured rate."
+    revenue_is_live: bool = False
+    revenue_note: str = (
+        "GateTix only supports simulated and Paystack test payments. "
+        "Recorded payment totals are test records, not actual collected revenue."
+    )
