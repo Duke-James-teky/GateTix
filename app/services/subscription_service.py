@@ -1241,22 +1241,26 @@ def cancel_subscription(
 
     now = _now()
 
+    # Cancellation applies to every unverified checkout tied to this
+    # subscription, including a renewal checkout opened before the user
+    # changed their mind.
+    pending_payments = db.scalars(
+        select(SubscriptionPayment)
+        .where(
+            SubscriptionPayment.subscription_id == subscription.id,
+            SubscriptionPayment.status == "pending",
+        )
+        .with_for_update()
+    )
+    for payment in pending_payments:
+        payment.status = "abandoned"
+        payment.gateway_response = (
+            "Checkout cancelled by the account holder before verification."
+        )
+
     if subscription.status == "pending":
         subscription.status = "cancelled"
         subscription.ended_at = now
-        pending_payments = db.scalars(
-            select(SubscriptionPayment)
-            .where(
-                SubscriptionPayment.subscription_id == subscription.id,
-                SubscriptionPayment.status == "pending",
-            )
-            .with_for_update()
-        )
-        for payment in pending_payments:
-            payment.status = "abandoned"
-            payment.gateway_response = (
-                "Checkout cancelled by the account holder before verification."
-            )
     elif immediate:
         subscription.status = "cancelled"
         subscription.ended_at = now
