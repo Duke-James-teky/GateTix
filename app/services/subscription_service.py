@@ -156,7 +156,11 @@ def plan_price(plan: SubscriptionPlan, billing_period: str) -> int:
         return 0
 
     if billing_period == "annual":
-        return plan.annual_price_minor or plan.price_minor * 10
+        return (
+            plan.annual_price_minor
+            if plan.annual_price_minor is not None
+            else plan.price_minor * 10
+        )
 
     return plan.price_minor
 
@@ -1001,6 +1005,12 @@ def renew_subscription(
 
     if subscription.status == "suspended":
         raise ConflictError("A suspended subscription cannot be renewed")
+    if subscription.status == "cancelled":
+        raise ConflictError(
+            "A cancelled subscription cannot be renewed. Start a new subscription instead."
+        )
+    if subscription.status not in {"active", "expired"}:
+        raise ConflictError("Only an active or expired subscription can be renewed")
 
     plan = db.get(SubscriptionPlan, subscription.plan_id)
     if plan is None or plan.rank == 0:
@@ -1013,6 +1023,31 @@ def renew_subscription(
     period_end = period_start + timedelta(days=_period_days(subscription.billing_period))
 
     price = plan_price(plan, subscription.billing_period)
+
+    # Reuse an existing checkout instead of creating multiple concurrent
+    # charges when the user double-clicks or retries the renewal action.
+    pending_payment = db.scalar(
+        select(SubscriptionPayment)
+        .where(
+            SubscriptionPayment.subscription_id == subscription.id,
+            SubscriptionPayment.status == "pending",
+        )
+        .order_by(SubscriptionPayment.id.desc())
+    )
+    if pending_payment is not None and pending_payment.authorization_url:
+        return {
+            "activated": False,
+            "checkout_url": pending_payment.authorization_url,
+            "reference": pending_payment.reference,
+            "subscription": subscription_read(db, subscription),
+            "payment": pending_payment,
+        }
+    if pending_payment is not None:
+        pending_payment.status = "abandoned"
+        pending_payment.gateway_response = (
+            "Previous renewal checkout was incomplete; a new attempt was started."
+        )
+        db.flush()
 
     payment = SubscriptionPayment(
         subscription_id=subscription.id,
@@ -1070,18 +1105,24 @@ def renew_subscription(
         raise paystack_service.PaymentConfigurationError()
 
     settings = get_settings()
-    data = paystack_service.initialize_transaction(
-        email=user.email,
-        amount_minor=payment.amount_minor,
-        currency=payment.currency,
-        reference=payment.reference,
-        callback_url=f"{settings.frontend_base_url.rstrip('/')}/premium/callback",
-        metadata={
-            "purpose": "subscription_renewal",
-            "subscription_id": subscription.id,
-            "plan_code": plan.code,
-        },
-    )
+    try:
+        data = paystack_service.initialize_transaction(
+            email=user.email,
+            amount_minor=payment.amount_minor,
+            currency=payment.currency,
+            reference=payment.reference,
+            callback_url=f"{settings.frontend_base_url.rstrip('/')}/premium/callback",
+            metadata={
+                "purpose": "subscription_renewal",
+                "subscription_id": subscription.id,
+                "plan_code": plan.code,
+            },
+        )
+    except AppError:
+        payment.status = "failed"
+        payment.gateway_response = "Renewal checkout could not be created"
+        db.commit()
+        raise
 
     authorization_url = str(data.get("authorization_url") or "")
     if not authorization_url:
