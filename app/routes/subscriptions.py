@@ -7,8 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.core.config import get_settings
 from app.core.dependencies import AdminUser, CurrentUser, DbSession
-from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.models.subscriptions import (
     AiUsageRecord,
     SubscriptionPayment,
@@ -16,14 +17,15 @@ from app.models.subscriptions import (
     UserSubscription,
 )
 from app.models.user import User
-from app.routes.responses import FORBIDDEN, NOT_FOUND, UNAUTHORIZED
 from app.schemas.subscriptions import (
     AdminSubscriptionRead,
     CancelSubscriptionRequest,
+    CreditSummary,
     CreditAdjustment,
     PlanCreate,
     PlanRead,
     PlanUpdate,
+    MembershipOverview,
     StartSubscriptionRequest,
     StartSubscriptionResponse,
     SubscriptionPaymentRead,
@@ -33,6 +35,7 @@ from app.schemas.subscriptions import (
     VerifySubscriptionRequest,
 )
 from app.services import subscription_service
+from app.services.subscription_seed import ensure_default_plans
 
 
 router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
@@ -52,7 +55,7 @@ def list_plans(
     return subscription_service.list_plans(db, audience)
 
 
-@router.get("/me", summary="My membership and organiser entitlements")
+@router.get("/me", response_model=MembershipOverview, summary="My membership and organiser entitlements")
 def my_membership(current_user: CurrentUser, db: DbSession):
     return subscription_service.overview(db, current_user)
 
@@ -67,7 +70,7 @@ def my_subscription_payments(current_user: CurrentUser, db: DbSession):
     return subscription_service.payments(db, current_user.id)
 
 
-@router.get("/credits/{audience}")
+@router.get("/credits/{audience}", response_model=CreditSummary)
 def my_ai_credits(
     audience: Literal["attendee", "organiser"],
     current_user: CurrentUser,
@@ -275,13 +278,16 @@ def admin_subscription_revenue(admin: AdminUser, db: DbSession):
             func.coalesce(func.sum(AiUsageRecord.credits_used), 0),
         )
     ).one()
-    settings = __import__("app.core.config", fromlist=["get_settings"]).get_settings()
-    estimated_cost = (
-        int(ai_credits or 0) * settings.ai_estimated_cost_per_1k_tokens_minor // 1000
-    )
+    settings = get_settings()
+    token_total = int(db.scalar(
+        select(func.coalesce(func.sum(AiUsageRecord.prompt_tokens + AiUsageRecord.completion_tokens), 0))
+    ) or 0)
+    estimated_cost = token_total * settings.ai_estimated_cost_per_1k_tokens_minor // 1000
     return SubscriptionRevenueRead(
         by_currency_minor={str(currency): int(amount or 0) for currency, amount in revenue_rows},
-        successful_payments=sum(1 for _ in revenue_rows),
+        successful_payments=int(db.scalar(
+            select(func.count(SubscriptionPayment.id)).where(SubscriptionPayment.status == "successful")
+        ) or 0),
         active_subscriptions=int(
             db.scalar(select(func.count(UserSubscription.id)).where(UserSubscription.status == "active")) or 0
         ),
@@ -301,56 +307,5 @@ def admin_subscription_revenue(admin: AdminUser, db: DbSession):
 
 @admin_router.post("/seed-defaults", response_model=list[PlanRead])
 def seed_default_plans(admin: AdminUser, db: DbSession):
-    """Create only the two free baseline plans; safe to call repeatedly."""
-    defaults = [
-        {
-            "code": "attendee_free",
-            "audience": "attendee",
-            "name": "Free",
-            "tagline": "The essentials for discovering events",
-            "description": "Free GateTix attendee access.",
-            "price_minor": 0,
-            "annual_price_minor": 0,
-            "currency": "NGN",
-            "ai_credits_monthly": 0,
-            "benefits": ["Discover and browse public events", "Manage your tickets"],
-            "capabilities": [],
-            "rank": 0,
-            "sort_order": 0,
-            "is_active": True,
-            "is_recommended": False,
-        },
-        {
-            "code": "organiser_starter",
-            "audience": "organiser",
-            "name": "Starter",
-            "tagline": "The starting point for organisers",
-            "description": "Baseline organiser plan. Organiser approval is still required.",
-            "price_minor": 0,
-            "annual_price_minor": 0,
-            "currency": "NGN",
-            "ai_credits_monthly": 0,
-            "benefits": ["Create and manage events within platform limits"],
-            "capabilities": [],
-            "rank": 0,
-            "sort_order": 0,
-            "is_active": True,
-            "is_recommended": False,
-        },
-    ]
-    created = []
-    for values in defaults:
-        plan = db.scalar(
-            select(SubscriptionPlan).where(SubscriptionPlan.code == values["code"])
-        )
-        if plan is None:
-            plan = SubscriptionPlan(**values)
-            db.add(plan)
-            created.append(plan)
-        elif not plan.is_active:
-            # Do not silently reactivate an intentionally disabled plan.
-            continue
-    db.commit()
-    for plan in created:
-        db.refresh(plan)
-    return subscription_service.list_plans(db, include_inactive=True)
+    """Create missing free baseline plans without overwriting admin changes."""
+    return ensure_default_plans(db)
