@@ -87,6 +87,6 @@ def generate_text(
         }
     except AIProviderUnavailableError:
         raise
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         logger.exception("Configured AI provider request failed")
         raise AIProviderUnavailableError() from None
