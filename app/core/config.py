@@ -138,6 +138,34 @@ class Settings(BaseSettings):
             raise ValueError(f"AI_PROVIDER must be one of {sorted(AI_PROVIDERS)}")
         return mode
 
+    @field_validator("paystack_secret_key")
+    @classmethod
+    def require_test_secret_key(cls, value: str | None) -> str | None:
+        """Refuse live Paystack credentials even when PAYMENT_MODE says test."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not value.startswith("sk_test_"):
+            raise ValueError(
+                "PAYSTACK_SECRET_KEY must be a Paystack test secret beginning "
+                "with 'sk_test_'. Live keys are not supported."
+            )
+        return value
+
+    @field_validator("paystack_public_key")
+    @classmethod
+    def require_test_public_key(cls, value: str | None) -> str | None:
+        """Refuse live Paystack public credentials in every environment."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not value.startswith("pk_test_"):
+            raise ValueError(
+                "PAYSTACK_PUBLIC_KEY must be a Paystack test public key beginning "
+                "with 'pk_test_'. Live keys are not supported."
+            )
+        return value
+
     @field_validator("payment_mode")
     @classmethod
     def check_payment_mode(cls, value: str) -> str:
