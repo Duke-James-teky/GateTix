@@ -240,9 +240,14 @@ def block_outbound_emails(monkeypatch):
     """Never send real email from a test; record it instead."""
     _SENT_EMAILS.clear()
 
-    def fake_send_email(recipient, subject, body):
+    def fake_send_email(recipient, subject, body, **branding):
         _SENT_EMAILS.append(
-            {"recipient": recipient, "subject": subject, "body": body}
+            {
+                "recipient": recipient,
+                "subject": subject,
+                "body": body,
+                **branding,
+            }
         )
 
     monkeypatch.setattr(

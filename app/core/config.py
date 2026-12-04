@@ -1,4 +1,5 @@
 from functools import lru_cache
+from urllib.parse import urlparse
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -7,6 +8,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # GateTix is only allowed to run simulated (development) or Paystack test mode.
 # Live payments are deliberately rejected: this project must never move real money.
 PAYMENT_MODES = {"simulated", "test"}
+
+# No AI provider is configured by default. Only OpenAI-compatible endpoints are
+# supported, so GateTix is never bolted to one vendor.
+AI_PROVIDERS = {"disabled", "openai_compatible"}
+
+# The local Vite dev server. Added automatically outside production so a local
+# frontend can always talk to the API.
+LOCAL_DEV_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 
 
 class Settings(BaseSettings):
@@ -34,7 +43,13 @@ class Settings(BaseSettings):
 
     # Frontend
     frontend_base_url: str = "http://localhost:5173"
-    cors_allowed_origins: str = "http://localhost:5173"
+    # The deployed Cloudflare Pages origin is allowed by default, because the
+    # deployed frontend is what the API serves in production. See cors_origins
+    # for the full, de-duplicated list.
+    cors_allowed_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "https://gatetix-frontend.pages.dev"
+    )
 
     # Email configuration
     mail_username: str | None = None
@@ -63,6 +78,17 @@ class Settings(BaseSettings):
     paystack_base_url: str = "https://api.paystack.co"
     paystack_timeout: int = 20
     payment_callback_path: str = "/payment/callback"
+
+    # AI provider (provider-independent). "disabled" is the default: no paid
+    # AI service is called until an operator configures one.
+    ai_provider: str = "disabled"
+    ai_api_key: str | None = None
+    ai_base_url: str = "https://api.openai.com/v1"
+    ai_model: str = "gpt-4o-mini"
+    ai_timeout: int = 40
+    ai_max_output_tokens: int = 800
+    # Used only for the admin estimate of provider spend. Zero means "unknown".
+    ai_estimated_cost_per_1k_tokens_minor: int = 0
 
     # Cloudinary media configuration
     cloudinary_cloud_name: str | None = None
@@ -104,6 +130,14 @@ class Settings(BaseSettings):
             )
         return value
 
+    @field_validator("ai_provider")
+    @classmethod
+    def check_ai_provider(cls, value: str) -> str:
+        mode = value.strip().lower()
+        if mode not in AI_PROVIDERS:
+            raise ValueError(f"AI_PROVIDER must be one of {sorted(AI_PROVIDERS)}")
+        return mode
+
     @field_validator("payment_mode")
     @classmethod
     def check_payment_mode(cls, value: str) -> str:
@@ -123,14 +157,57 @@ class Settings(BaseSettings):
 
         return mode
 
+    def frontend_origin(self) -> str | None:
+        """The scheme and host of FRONTEND_BASE_URL, without any path."""
+        parsed = urlparse(self.frontend_base_url.strip())
+        if not parsed.scheme or not parsed.netloc:
+            return None
+        return f"{parsed.scheme}://{parsed.netloc}"
+
     @property
     def cors_origins(self) -> list[str]:
-        """The browser origins allowed to call the API with credentials."""
-        return [
-            origin.strip()
-            for origin in self.cors_allowed_origins.split(",")
-            if origin.strip()
-        ]
+        """Every browser origin allowed to call the API with credentials.
+
+        Configured origins are always kept. The origin of ``FRONTEND_BASE_URL``
+        is added automatically, so a deployment cannot be broken by a stale
+        ``CORS_ALLOWED_ORIGINS`` value (that is exactly what made the Cloudflare
+        Pages site fail against the Render API), and the local Vite origins are
+        added outside production for development.
+        """
+        origins: list[str] = []
+
+        def add(value: str | None) -> None:
+            if not value:
+                return
+            origin = value.strip().rstrip("/")
+            if origin and origin not in origins:
+                origins.append(origin)
+
+        for origin in self.cors_allowed_origins.split(","):
+            add(origin)
+
+        add(self.frontend_origin())
+
+        if self.environment.strip().lower() != "production":
+            for origin in LOCAL_DEV_ORIGINS:
+                add(origin)
+
+        return origins
+
+    @property
+    def cors_origin_regex(self) -> str | None:
+        """Allow every preview deployment of the configured frontend host.
+
+        Cloudflare Pages gives each preview build its own subdomain of the
+        project host, for example ``https://3f9a1c.gatetix-frontend.pages.dev``.
+        Production (and a custom domain) is covered by ``cors_origins``.
+        """
+        host = urlparse(self.frontend_base_url.strip()).hostname
+        if not host:
+            return None
+
+        escaped = host.replace(".", r"\.")
+        return rf"https://([a-z0-9-]+\.)?{escaped}"
 
     @property
     def payment_callback_url(self) -> str:

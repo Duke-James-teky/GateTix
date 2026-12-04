@@ -108,6 +108,10 @@ def register(data: RegisterRequest, db: DbSession):
     "/verify-email",
     response_model=EmailVerificationResponse,
     summary="Verify an email address",
+    description=(
+        "Accepts either the six-digit code with the email address, or the "
+        "signed `token` carried by the verification link in the email."
+    ),
     dependencies=[auth_email_limit],
 )
 def verify_email(
@@ -118,6 +122,7 @@ def verify_email(
         db,
         data.email,
         data.code,
+        data.token,
     )
 
 

@@ -82,11 +82,13 @@ app = FastAPI(
 register_exception_handlers(app)
 
 
-# Only the configured browser origins may call the API with credentials.
-# A wildcard origin is deliberately never combined with credentials.
+# Only the configured browser origins (plus Cloudflare Pages preview builds of
+# the configured frontend host) may call the API with credentials. A wildcard
+# origin is deliberately never combined with credentials.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
+    allow_origin_regex=settings.cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

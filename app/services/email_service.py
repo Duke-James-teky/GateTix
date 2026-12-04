@@ -25,6 +25,7 @@ def _send_with_brevo(
     recipient: str,
     subject: str,
     body: str,
+    **branding,
 ) -> None:
     settings = get_settings()
 
@@ -42,7 +43,7 @@ def _send_with_brevo(
         "to": [{"email": recipient}],
         "subject": subject,
         "textContent": body,
-        "htmlContent": render_email(subject=subject, body=body),
+        "htmlContent": render_email(subject=subject, body=body, **branding),
     }
 
     if settings.brevo_reply_to_email:
@@ -81,6 +82,7 @@ def _send_with_smtp(
     recipient: str,
     subject: str,
     body: str,
+    **branding,
 ) -> None:
     settings = get_settings()
 
@@ -95,7 +97,7 @@ def _send_with_smtp(
     message["To"] = recipient
     message.set_content(body)
     message.add_alternative(
-        render_email(subject=subject, body=body),
+        render_email(subject=subject, body=body, **branding),
         subtype="html",
     )
 
@@ -122,17 +124,35 @@ def send_email(
     recipient: str,
     subject: str,
     body: str,
+    *,
+    cta_label: str | None = None,
+    cta_url: str | None = None,
+    code: str | None = None,
+    eyebrow: str = "GateTix",
+    headline: str = "Your event world, in one place.",
 ) -> None:
     """Send a transactional email as HTML and plain text.
 
     Brevo is used whenever configured. SMTP is allowed only in development
     and test environments; production fails clearly rather than attempting
     a commonly blocked SMTP connection.
+
+    The keyword arguments only affect the HTML version: ``cta_label`` and
+    ``cta_url`` add the primary action button, ``code`` renders a one-time
+    passcode block, and ``eyebrow``/``headline`` customise the header.
     """
     settings = get_settings()
 
+    branding = {
+        "cta_label": cta_label,
+        "cta_url": cta_url,
+        "code": code,
+        "eyebrow": eyebrow,
+        "headline": headline,
+    }
+
     if settings.brevo_api_key and settings.brevo_sender_email:
-        _send_with_brevo(recipient, subject, body)
+        _send_with_brevo(recipient, subject, body, **branding)
         return
 
     if settings.environment.strip().lower() == "production":
@@ -141,4 +161,4 @@ def send_email(
             "BREVO_SENDER_EMAIL."
         )
 
-    _send_with_smtp(recipient, subject, body)
+    _send_with_smtp(recipient, subject, body, **branding)

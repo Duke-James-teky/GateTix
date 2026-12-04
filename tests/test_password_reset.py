@@ -19,12 +19,13 @@ def captured_emails(monkeypatch):
 
     emails = []
 
-    def fake_send_email(recipient, subject, body):
+    def fake_send_email(recipient, subject, body, **branding):
         emails.append(
             {
                 "recipient": recipient,
                 "subject": subject,
                 "body": body,
+                **branding,
             }
         )
 
@@ -73,7 +74,7 @@ def test_forgot_password_sends_reset_email(
     assert email["recipient"] == user.email
     assert email["subject"] == "Reset your GateTix password"
     assert "GateTix Team" in email["body"]
-    assert "30 minutes" in email["body"]
+    assert "10 minutes" in email["body"]
 
     token = extract_reset_token(email["body"])
 
@@ -236,6 +237,31 @@ def test_reset_token_cannot_be_used_twice(
     assert second_response.status_code == 400
 
 
+def test_reset_sends_a_confirmation_email_to_the_sign_in_page(
+    client,
+    make_user,
+    captured_emails,
+):
+    user = make_user(email="confirm-reset@example.com")
+
+    request_reset(client, user.email)
+    token = extract_reset_token(captured_emails[0]["body"])
+
+    response = client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": token, "new_password": "BrandNew123"},
+    )
+
+    assert response.status_code == 200
+
+    confirmation = captured_emails[-1]
+    assert confirmation["subject"] == "Your GateTix password was changed"
+    assert confirmation["recipient"] == user.email
+    assert confirmation["cta_url"].endswith("/login")
+    assert "/login" in confirmation["body"]
+    assert "BrandNew123" not in confirmation["body"]
+
+
 def test_invalid_reset_token_is_rejected(client):
     response = client.post(
         "/api/v1/auth/reset-password",
@@ -316,3 +342,75 @@ def test_password_reset_email_failure_keeps_generic_response(
         "If an eligible account exists for that email address, "
         "password reset instructions will be sent."
     )
+
+
+def test_a_new_reset_link_immediately_replaces_the_previous_one(
+    client,
+    db,
+    make_user,
+    captured_emails,
+):
+    """No cooldown and no waiting for expiry: the newest link wins at once."""
+    user = make_user(email="rotate-reset@example.com")
+
+    assert request_reset(client, user.email).status_code == 200
+    first_token = extract_reset_token(captured_emails[0]["body"])
+
+    # Ask again straight away.
+    assert request_reset(client, user.email).status_code == 200
+    second_token = extract_reset_token(captured_emails[1]["body"])
+
+    assert second_token != first_token
+    assert "10 minutes" in captured_emails[1]["body"]
+
+    # Exactly one token survives, and it is the newest one.
+    records = db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id
+    ).all()
+
+    assert len(records) == 1
+    assert records[0].token_hash == hashlib.sha256(
+        second_token.encode("utf-8")
+    ).hexdigest()
+    assert records[0].used_at is None
+
+    # The replaced link is dead immediately.
+    assert client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": first_token, "new_password": "FirstNew123"},
+    ).status_code == 400
+
+    assert client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": second_token, "new_password": "SecondNew123"},
+    ).status_code == 200
+
+
+def test_an_expired_reset_link_can_be_replaced_without_registering_again(
+    client,
+    db,
+    make_user,
+    captured_emails,
+):
+    user = make_user(email="expired-replace@example.com")
+
+    request_reset(client, user.email)
+    expired_token = extract_reset_token(captured_emails[0]["body"])
+
+    record = db.query(PasswordResetToken).one()
+    record.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db.commit()
+
+    assert client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": expired_token, "new_password": "ExpiredNew123"},
+    ).status_code == 400
+
+    assert request_reset(client, user.email).status_code == 200
+
+    fresh_token = extract_reset_token(captured_emails[-1]["body"])
+
+    assert client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": fresh_token, "new_password": "FreshNew123"},
+    ).status_code == 200
