@@ -43,6 +43,8 @@ class Event(Base):
             "occurrence_key",
             unique=True,
         ),
+        # Keep SQLAlchemy metadata aligned with the existing Alembic index.
+        Index("ix_events_is_external", "is_external"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
