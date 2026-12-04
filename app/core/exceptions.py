@@ -3,13 +3,26 @@ from fastapi.responses import JSONResponse
 
 
 class AppError(Exception):
-    """Base class for every error our services raise on purpose."""
+    """Base class for every error our services raise on purpose.
+
+    ``headers`` lets an error add response headers (for example ``Retry-After``
+    on a cooldown) and ``extra`` adds machine-readable fields next to
+    ``detail`` so the frontend can react without parsing prose.
+    """
 
     status_code: int = 400
     default_message: str = "Bad request"
 
-    def __init__(self, message: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        headers: dict[str, str] | None = None,
+        extra: dict[str, object] | None = None,
+    ) -> None:
         self.message = message or self.default_message
+        self.headers = headers or {}
+        self.extra = extra or {}
         super().__init__(self.message)
 
 
@@ -43,9 +56,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+        headers = dict(exc.headers)
+
+        if exc.status_code == 401:
+            headers.setdefault("WWW-Authenticate", "Bearer")
+
         return JSONResponse(
             status_code=exc.status_code,
-            content={"detail": exc.message},
-            headers=headers,
+            content={"detail": exc.message, **exc.extra},
+            headers=headers or None,
         )

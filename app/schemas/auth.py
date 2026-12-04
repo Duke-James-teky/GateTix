@@ -1,5 +1,12 @@
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class RegisterRequest(BaseModel):
@@ -43,22 +50,51 @@ class LoginRequest(BaseModel):
 
 
 class EmailVerificationRequest(BaseModel):
-    """Data submitted to verify an email address."""
+    """Verify an email address with either a code or a signed link token.
+
+    The verification page may post ``{email, code}`` from the six-digit form,
+    or ``{token}`` when the user arrived through the emailed button. Both
+    resolve to the same server-side check.
+    """
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    email: EmailStr = Field(examples=["ada@example.com"])
-    code: str = Field(
+    email: EmailStr | None = Field(
+        default=None,
+        examples=["ada@example.com"],
+        description="Required when verifying with a code.",
+    )
+    code: str | None = Field(
+        default=None,
         min_length=6,
         max_length=6,
         pattern=r"^\d{6}$",
         examples=["123456"],
+        description="The six-digit code from the verification email.",
+    )
+    token: str | None = Field(
+        default=None,
+        max_length=512,
+        description="The signed token carried by the emailed verification link.",
     )
 
     @field_validator("email")
     @classmethod
-    def lowercase_email(cls, value: str) -> str:
-        return value.lower()
+    def lowercase_email(cls, value: str | None) -> str | None:
+        return value.lower() if value else value
+
+    @model_validator(mode="after")
+    def require_a_way_to_verify(self) -> "EmailVerificationRequest":
+        if self.token:
+            return self
+
+        if not self.email or not self.code:
+            raise ValueError(
+                "Provide either a verification token or both an email "
+                "address and a six-digit code."
+            )
+
+        return self
 
 
 class ResendVerificationRequest(BaseModel):

@@ -21,6 +21,7 @@ from app.services import email_templates, notification_service
 from app.services.email_verification_service import (
     create_verification_code,
     verify_email_code,
+    verify_email_token,
     VerificationCodeNotFoundError,
 )
 from app.services.session_service import create_session
@@ -84,21 +85,25 @@ def register_user(
 
 def verify_user_email(
     db: Session,
-    email: str,
-    code: str,
+    email: str | None = None,
+    code: str | None = None,
+    token: str | None = None,
 ) -> EmailVerificationResponse:
-    """Verify a user's email using the submitted OTP."""
+    """Verify a user's email from the six-digit code or the emailed link."""
 
-    user = db.scalar(
-        select(User).where(User.email == email.lower())
-    )
-
-    if user is None:
-        raise VerificationCodeNotFoundError(
-            "Invalid email address or verification code."
+    if token:
+        user = verify_email_token(db, token)
+    else:
+        user = db.scalar(
+            select(User).where(User.email == (email or "").lower())
         )
 
-    verify_email_code(db, user, code)
+        if user is None:
+            raise VerificationCodeNotFoundError(
+                "Invalid email address or verification code."
+            )
+
+        verify_email_code(db, user, code or "")
 
     notification_service.notify(
         db,
@@ -171,8 +176,11 @@ def login_user(
         raise ForbiddenError("This account has been deactivated")
 
     if not user.is_email_verified:
+        # The wording is what the login page looks for to offer a resend
+        # action, so keep it explicit and stable.
         raise ForbiddenError(
-            "Please verify your email address before logging in."
+            "Please verify your email address before logging in. "
+            "You can send yourself a new verification email from this page."
         )
 
     access_token, refresh_token, expires_at = create_session(

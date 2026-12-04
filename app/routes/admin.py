@@ -1,8 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile, Request
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
+from app.core.config import get_settings
 from app.core.dependencies import AdminUser, DbSession, require_admin
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.core.rate_limit import upload_limit
 from app.models.event import Event
 from app.models.enums import ApplicationStatus, EventStatus, OrderStatus, UserRole
@@ -29,8 +31,6 @@ from app.schemas.organiser import OrganiserApplicationRead
 from app.schemas.pagination import Page
 from app.schemas.payments import RefundDecision, RefundRequestRead
 from app.schemas.user import UserRead
-from app.routes.artwork_openapi_extra import artwork_request_body_extra
-from app.routes.artwork_openapi_extra import artwork_request_body_extra
 from app.services import admin_service, insights_service, organiser_service
 from app.services import refund_service
 from app.utils.pagination import PageQuery
@@ -286,7 +286,16 @@ def platform_stats(db: DbSession):
 )
 def view_event_artwork(event_id: int, admin: AdminUser, db: DbSession) -> EventArtworkRead:
     event = _admin_event(event_id, admin, db)
-    return EventArtworkRead.model_validate(event)
+    # The stored column is ``flyer_credit``; the artwork view names it
+    # ``poster_credit`` so clients never have to know the older column name.
+    return EventArtworkRead(
+        id=event.id,
+        poster_url=event.poster_url,
+        poster_credit=event.flyer_credit,
+        flyer_is_official=event.flyer_is_official,
+        verification_status=event.verification_status,
+        last_verified_at=event.last_verified_at,
+    )
 
 
 @router.put(
@@ -308,16 +317,41 @@ def view_event_artwork(event_id: int, admin: AdminUser, db: DbSession) -> EventA
         **NOT_FOUND,
         503: {"description": "Image storage is not configured"},
     },
-    openapi_extra=artwork_request_body_extra,
 )
 async def set_event_artwork(
     event_id: int,
-    update: EventArtworkUpdate,
     admin: AdminUser,
     db: DbSession,
-    file: UploadFile | None = File(default=None, description="Optional artwork image"),
+    poster_url: Annotated[str | None, Form(max_length=512)] = None,
+    poster_credit: Annotated[str | None, Form(max_length=255)] = None,
+    flyer_is_official: Annotated[bool | None, Form()] = None,
+    verification_status: Annotated[str | None, Form(max_length=32)] = None,
+    file: UploadFile | None = File(
+        default=None, description="Optional artwork image"
+    ),
 ) -> EventRead:
-    """After the multipart update field has been parsed as EventArtworkUpdate."""
+    """Upload or replace artwork and record its credit and verification state.
+
+    Every field is optional: send only what is changing. An uploaded image is
+    validated and stored through Cloudinary and replaces any previous artwork.
+    """
+    update = EventArtworkUpdate(
+        poster_url=poster_url,
+        poster_credit=poster_credit,
+        flyer_is_official=flyer_is_official,
+        verification_status=verification_status,
+    )
+
+    if file is None and not (
+        (update.poster_url or "").strip()
+        or update.poster_credit is not None
+        or update.flyer_is_official is not None
+        or update.verification_status is not None
+    ):
+        raise BadRequestError(
+            "Upload an image or provide an artwork field to update"
+        )
+
     data: bytes | None = None
     content_type: str | None = None
 
@@ -325,10 +359,9 @@ async def set_event_artwork(
         data = await file.read(get_settings().media_max_upload_bytes + 1)
         content_type = file.content_type
 
-    if data is None and update.poster_url is None:
-        raise BAD_REQUEST
-
-    event = admin_service.set_event_artwork(db, event_id, data, content_type, update, admin)
+    event = admin_service.set_event_artwork(
+        db, event_id, data, content_type, update, admin
+    )
     return EventRead.model_validate(event)
 
 

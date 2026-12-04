@@ -39,6 +39,21 @@ from app.models.growth import (
     WaitlistEntry,
 )
 
+from app.models.subscriptions import (
+    AiCreditBalance,
+    AiCreditLedger,
+    AiUsageRecord,
+    ExperiencePlan,
+    GroupPlan,
+    GroupPlanEvent,
+    GroupPlanMember,
+    GroupPlanVote,
+    SubscriptionEvent,
+    SubscriptionPayment,
+    SubscriptionPlan,
+    UserSubscription,
+)
+
 __all__ = [
     "User",
     "OrganiserApplication",
@@ -69,4 +84,16 @@ __all__ = [
     "CheckinDevice",
     "OfflineScan",
     "UserNotification",
+    "SubscriptionPlan",
+    "UserSubscription",
+    "SubscriptionPayment",
+    "SubscriptionEvent",
+    "AiCreditBalance",
+    "AiUsageRecord",
+    "AiCreditLedger",
+    "ExperiencePlan",
+    "GroupPlan",
+    "GroupPlanMember",
+    "GroupPlanEvent",
+    "GroupPlanVote",
 ]

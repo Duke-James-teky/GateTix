@@ -6,6 +6,10 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from pydantic import ValidationError
+
+from app.core.config import Settings
+from app.services import paystack_service
 
 from app.models.enums import OrderStatus, UserRole
 from app.models.order import Order
@@ -333,3 +337,40 @@ def test_the_payment_record_keeps_the_provider_reference(
     assert payment.reference == init["reference"]
     assert payment.amount_minor == init["amount_minor"]
     assert payment.currency == "NGN"
+
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("paystack_secret_key", "sk_live_never-allow-live"),
+        ("paystack_public_key", "pk_live_never-allow-live"),
+    ],
+)
+def test_live_paystack_credentials_are_rejected(field, value):
+    values = {
+        "database_url": "sqlite:///unused.db",
+        "secret_key": "unit-test-secret",
+        field: value,
+    }
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **values)
+
+
+def test_paystack_headers_reject_live_secret_even_if_settings_are_mutated(monkeypatch):
+    settings = paystack_service.get_settings()
+    monkeypatch.setattr(settings, "payment_mode", "test")
+    monkeypatch.setattr(settings, "paystack_secret_key", "sk_live_not-allowed")
+
+    with pytest.raises(paystack_service.PaymentConfigurationError):
+        paystack_service._headers()
+
+
+def test_paystack_api_endpoint_must_be_the_official_https_host(monkeypatch):
+    settings = paystack_service.get_settings()
+    monkeypatch.setattr(settings, "payment_mode", "test")
+    monkeypatch.setattr(settings, "paystack_secret_key", "sk_test_unit")
+    monkeypatch.setattr(settings, "paystack_base_url", "http://example.com")
+
+    with pytest.raises(paystack_service.PaymentConfigurationError):
+        paystack_service._request("GET", "/transaction/verify/reference")

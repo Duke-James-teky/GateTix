@@ -18,8 +18,9 @@ router = APIRouter(prefix="/payments", tags=["Payments"])
         "matches an HMAC-SHA512 of the raw body using "
         "`PAYSTACK_WEBHOOK_SECRET`. If that secret is not configured every "
         "event is rejected: an unverified notification can never fulfil an "
-        "order. Repeated events are de-duplicated, and a successful charge is "
-        "re-verified with Paystack before any ticket is issued."
+        "order. Repeated events are de-duplicated. Successful charges are "
+        "re-verified with Paystack before tickets are issued or a subscription "
+        "is activated."
     ),
     responses={**BAD_REQUEST, 401: {"description": "Missing or invalid signature"}},
     status_code=status.HTTP_200_OK,

@@ -24,6 +24,7 @@ from app.routes import (
     refunds,
     reports,
     series,
+    subscriptions,
     tickets,
     tiers,
     users,
@@ -75,6 +76,8 @@ app = FastAPI(
         {"name": "Community", "description": "Communities, membership and announcements."},
         {"name": "Notifications", "description": "In-app notifications."},
         {"name": "Admin", "description": "Platform administration."},
+        {"name": "Subscriptions", "description": "Membership, organiser plans and AI credits."},
+        {"name": "Admin subscriptions", "description": "Subscription plans, revenue and credit administration."},
     ],
 )
 
@@ -82,11 +85,13 @@ app = FastAPI(
 register_exception_handlers(app)
 
 
-# Only the configured browser origins may call the API with credentials.
-# A wildcard origin is deliberately never combined with credentials.
+# Only the configured browser origins (plus Cloudflare Pages preview builds of
+# the configured frontend host) may call the API with credentials. A wildcard
+# origin is deliberately never combined with credentials.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
+    allow_origin_regex=settings.cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -112,6 +117,8 @@ app.include_router(waitlist.router, prefix=API_PREFIX)
 app.include_router(admin.router, prefix=API_PREFIX)
 app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(insights.router, prefix=API_PREFIX)
+app.include_router(subscriptions.router, prefix=API_PREFIX)
+app.include_router(subscriptions.admin_router, prefix=API_PREFIX)
 
 
 

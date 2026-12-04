@@ -1,8 +1,13 @@
 
+import re
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from sqlalchemy import select
 
+from app.models.email_verification import EmailVerification
 from app.models.user import User
+from app.services.email_verification_service import build_verification_token
 from app.services.session_service import create_session
 
 
@@ -41,6 +46,284 @@ def mark_email_as_verified(db, email):
     db.refresh(user)
 
     return user
+
+
+@pytest.fixture
+def sent_emails(monkeypatch):
+    """Capture verification emails instead of sending them."""
+    emails = []
+
+    def capture(recipient, subject, body, **branding):
+        emails.append(
+            {
+                "recipient": recipient,
+                "subject": subject,
+                "body": body,
+                **branding,
+            }
+        )
+
+    monkeypatch.setattr(
+        "app.services.email_verification_service.send_email",
+        capture,
+    )
+
+    return emails
+
+
+def verification_token(email):
+    return re.search(r"token=([^\s&]+)", email["cta_url"]).group(1)
+
+
+def verification_code(email):
+    return re.search(r"code is (\d{6})", email["body"]).group(1)
+
+
+def test_verification_email_carries_a_code_and_a_deep_link(client, sent_emails):
+    assert register(client).status_code == 201
+
+    assert len(sent_emails) == 1
+    email = sent_emails[0]
+
+    assert email["recipient"] == "ada@example.com"
+    assert re.fullmatch(r"\d{6}", verification_code(email))
+    assert "/verify-email?token=" in email["cta_url"]
+    assert email["cta_label"] == "Verify my email"
+    assert "10 minutes" in email["body"]
+
+
+def test_verification_link_verifies_the_account(client, db, sent_emails):
+    register(client)
+
+    response = client.post(
+        f"{API}/auth/verify-email",
+        json={"token": verification_token(sent_emails[0])},
+    )
+
+    assert response.status_code == 200
+
+    user = db.scalar(select(User).where(User.email == "ada@example.com"))
+    assert user.is_email_verified is True
+
+
+def test_verification_link_cannot_be_reused(client, sent_emails):
+    register(client)
+    token = verification_token(sent_emails[0])
+
+    assert client.post(
+        f"{API}/auth/verify-email", json={"token": token}
+    ).status_code == 200
+
+    assert client.post(
+        f"{API}/auth/verify-email", json={"token": token}
+    ).status_code == 409
+
+
+def test_forged_verification_link_is_rejected(client, db):
+    register(client)
+
+    user = db.scalar(select(User).where(User.email == "ada@example.com"))
+    forged = build_verification_token(
+        user.id,
+        "123456",
+        datetime.now(timezone.utc) + timedelta(minutes=10),
+    ).split(".")[0]
+
+    response = client.post(
+        f"{API}/auth/verify-email", json={"token": forged}
+    )
+
+    assert response.status_code == 400
+    assert user.is_email_verified is False
+
+
+def test_expired_verification_link_is_rejected(client, db):
+    register(client)
+
+    user = db.scalar(select(User).where(User.email == "ada@example.com"))
+    expired = build_verification_token(
+        user.id,
+        "123456",
+        datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+
+    response = client.post(
+        f"{API}/auth/verify-email", json={"token": expired}
+    )
+
+    assert response.status_code == 400
+    assert "expired" in response.json()["detail"].lower()
+
+
+def test_wrong_code_is_a_clear_400_not_a_server_error(client):
+    register(client)
+
+    response = client.post(
+        f"{API}/auth/verify-email",
+        json={"email": "ada@example.com", "code": "000000"},
+    )
+
+    assert response.status_code == 400
+    assert "not correct" in response.json()["detail"].lower()
+
+
+def test_unknown_email_verification_is_a_clear_400(client):
+    response = client.post(
+        f"{API}/auth/verify-email",
+        json={"email": "nobody@example.com", "code": "123456"},
+    )
+
+    assert response.status_code == 400
+
+
+def test_resend_within_the_cooldown_returns_429(client):
+    register(client)
+
+    response = client.post(
+        f"{API}/auth/resend-verification",
+        json={"email": "ada@example.com"},
+    )
+
+    assert response.status_code == 429
+    assert "new code in" in response.json()["detail"].lower()
+    assert response.json()["retry_after"] > 0
+
+
+def test_resend_after_the_cooldown_replaces_the_code(
+    client, db, sent_emails, monkeypatch
+):
+    register(client)
+    first_token = verification_token(sent_emails[0])
+
+    # Move the previous send far enough back to clear the cooldown.
+    record = db.query(EmailVerification).one()
+    record.last_sent_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    db.commit()
+
+    response = client.post(
+        f"{API}/auth/resend-verification",
+        json={"email": "ada@example.com"},
+    )
+
+    assert response.status_code == 200
+    assert len(sent_emails) == 2
+
+    # The old link must no longer work; the newest one must.
+    assert client.post(
+        f"{API}/auth/verify-email", json={"token": first_token}
+    ).status_code == 400
+
+    assert client.post(
+        f"{API}/auth/verify-email",
+        json={"token": verification_token(sent_emails[1])},
+    ).status_code == 200
+
+
+def test_unverified_login_mentions_the_resend_option(client):
+    register(client)
+
+    response = login(client)
+
+    assert response.status_code == 403
+    assert "verify your email" in response.json()["detail"].lower()
+
+
+def test_resend_inside_the_cooldown_explains_the_wait(client, sent_emails):
+    """A second request inside the cooldown is a clear, timed message."""
+    register(client)
+
+    response = client.post(
+        f"{API}/auth/resend-verification",
+        json={"email": "ada@example.com"},
+    )
+
+    assert response.status_code == 429
+
+    body = response.json()
+    assert "just sent you a verification email" in body["detail"]
+    assert "new code in" in body["detail"]
+    assert body["retry_after"] > 0
+    assert response.headers["retry-after"] == str(body["retry_after"])
+
+    # Nothing was queued: still exactly one email for this account.
+    assert len(sent_emails) == 1
+
+
+def test_a_new_code_can_be_requested_before_the_old_one_expires(
+    client, db, sent_emails
+):
+    """No waiting for expiry: after the short cooldown a fresh code replaces it."""
+    register(client)
+    old_code = verification_code(sent_emails[0])
+    old_token = verification_token(sent_emails[0])
+
+    record = db.query(EmailVerification).one()
+    record.last_sent_at = datetime.now(timezone.utc) - timedelta(seconds=61)
+    db.commit()
+
+    response = client.post(
+        f"{API}/auth/resend-verification",
+        json={"email": "ada@example.com"},
+    )
+
+    assert response.status_code == 200
+    assert len(sent_emails) == 2
+    assert verification_code(sent_emails[1]) != old_code
+
+    # Only one code exists, and it is the newest one.
+    assert db.query(EmailVerification).count() == 1
+
+    # The old code and its link are both dead immediately.
+    assert client.post(
+        f"{API}/auth/verify-email",
+        json={"email": "ada@example.com", "code": old_code},
+    ).status_code == 400
+
+    replaced_link = client.post(
+        f"{API}/auth/verify-email", json={"token": old_token}
+    )
+    assert replaced_link.status_code == 400
+    assert "newer" in replaced_link.json()["detail"].lower()
+
+    # The newest code still works.
+    assert client.post(
+        f"{API}/auth/verify-email",
+        json={"email": "ada@example.com", "code": verification_code(sent_emails[1])},
+    ).status_code == 200
+
+
+def test_expired_code_can_be_replaced_without_registering_again(
+    client, db, sent_emails
+):
+    register(client)
+    old_code = verification_code(sent_emails[0])
+
+    # Let the code expire without waiting ten real minutes.
+    record = db.query(EmailVerification).one()
+    record.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    record.last_sent_at = datetime.now(timezone.utc) - timedelta(minutes=11)
+    db.commit()
+
+    expired = client.post(
+        f"{API}/auth/verify-email",
+        json={"email": "ada@example.com", "code": old_code},
+    )
+
+    assert expired.status_code == 400
+    assert "expired" in expired.json()["detail"].lower()
+
+    resent = client.post(
+        f"{API}/auth/resend-verification",
+        json={"email": "ada@example.com"},
+    )
+
+    assert resent.status_code == 200
+    assert len(sent_emails) == 2
+
+    assert client.post(
+        f"{API}/auth/verify-email",
+        json={"email": "ada@example.com", "code": verification_code(sent_emails[1])},
+    ).status_code == 200
 
 
 def test_register_creates_an_unverified_attendee(client, db):

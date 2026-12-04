@@ -17,7 +17,7 @@ from app.services.email_service import EmailDeliveryError, send_email
 
 logger = logging.getLogger(__name__)
 
-PASSWORD_RESET_EXPIRY_MINUTES = 30
+PASSWORD_RESET_EXPIRY_MINUTES = 10
 
 
 class InvalidPasswordResetTokenError(Exception):
@@ -40,9 +40,52 @@ def _hash_reset_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _send_reset_confirmation(user: User) -> None:
+    """Confirm the change without ever referencing the old password.
+
+    A delivery failure must not turn a completed reset into an error, so it is
+    logged and swallowed.
+    """
+    frontend = get_settings().frontend_base_url.rstrip("/")
+    login_url = f"{frontend}/login"
+
+    try:
+        send_email(
+            recipient=user.email,
+            subject="Your GateTix password was changed",
+            body=(
+                f"Hello {user.name},\n\n"
+                "Your GateTix password has just been changed. Every other "
+                "signed-in device was logged out for your safety.\n\n"
+                f"Sign in with your new password: {login_url}\n\n"
+                "If you did not make this change, reset your password again "
+                "immediately and contact GateTix support.\n\n"
+                "GateTix Team"
+            ),
+            cta_label="Sign in to GateTix",
+            cta_url=login_url,
+            eyebrow="Account security",
+            headline="Your account is secured.",
+        )
+    except EmailDeliveryError:
+        logger.exception(
+            "Password reset confirmation email failed for user ID %s",
+            user.id,
+        )
+
+
 def request_password_reset(db: Session, email: str) -> None:
     """
     Create and email a password reset token.
+
+    Every request rotates the token: the previous link is deleted in the same
+    transaction, so exactly one reset link is ever active for an account and a
+    user never has to wait for an old link to expire before asking for a new
+    one. The fresh token gets a full 10-minute lifetime.
+
+    Abuse prevention lives on the endpoint (per-client rate limiting), because
+    a per-account cooldown here would either leak which emails are registered
+    or silently drop a legitimate request.
 
     Unknown, inactive and unverified accounts receive no reset email.
     Email delivery failures are logged without revealing account existence
@@ -62,10 +105,10 @@ def request_password_reset(db: Session, email: str) -> None:
 
     now = _utc_now()
 
-    # Invalidate previous unused reset tokens.
+    # Revoke every earlier reset token for this account, used or not, so the
+    # newest email is the only working link.
     db.query(PasswordResetToken).filter(
         PasswordResetToken.user_id == user.id,
-        PasswordResetToken.used_at.is_(None),
     ).delete(synchronize_session=False)
 
     raw_token = secrets.token_urlsafe(48)
@@ -88,7 +131,7 @@ def request_password_reset(db: Session, email: str) -> None:
     body = (
         f"Hello {user.name},\n\n"
         "We received a request to reset your GateTix password.\n\n"
-        "Use the link below to choose a new password:\n"
+        "Use the button below to choose a new password, or open this link:\n"
         f"{reset_url}\n\n"
         f"This link expires in {PASSWORD_RESET_EXPIRY_MINUTES} minutes "
         "and can only be used once.\n\n"
@@ -102,6 +145,10 @@ def request_password_reset(db: Session, email: str) -> None:
             recipient=user.email,
             subject="Reset your GateTix password",
             body=body,
+            cta_label="Choose a new password",
+            cta_url=reset_url,
+            eyebrow="Password reset",
+            headline="Back to your next great night out.",
         )
     except EmailDeliveryError:
         # Remove the unusable token without revealing delivery details
@@ -201,3 +248,5 @@ def reset_password(
     except Exception:
         db.rollback()
         raise
+
+    _send_reset_confirmation(user)

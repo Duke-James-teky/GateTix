@@ -1,0 +1,44 @@
+GateTix backend deployment-fix patch
+=====================================
+
+This patch was prepared from the supplied gatetix_backend.zip.
+
+Copy the included files into the matching locations in your existing
+gatetix_backend folder, replacing those files after making a backup.
+
+Also DELETE this temporary debug route file from your local project:
+    app/routes/debug_admin_artwork.py
+
+Do NOT replace, upload, commit, or share your local .env file.
+The uploaded archive contained a populated .env file. Keep your local .env
+private and rotate credentials that were present in that archive.
+
+Changes:
+- Production-safe default environment and FastAPI debug setting.
+- Removed registration of the temporary admin-artwork debug endpoint.
+- Removed the temporary debug route module.
+- Added Brevo HTTPS API configuration and email delivery.
+- Retained SMTP only as a non-production fallback.
+- Rejected wildcard CORS origins because credentials are enabled.
+- Pinned Python runtime to 3.12.
+- Expanded .gitignore for logs and diagnostic artifacts.
+- Updated README environment and email documentation.
+
+Validation performed on this patch:
+- Python source syntax compilation passed.
+- FastAPI application import passed.
+- OpenAPI generation passed (104 paths).
+- Promoter, Paystack webhook and health paths were present.
+- Temporary debug endpoint was absent from OpenAPI and app routes.
+- Production debug mode was disabled.
+- Brevo request shape was tested with a mocked HTTP client.
+- Alembic reports one head: c8d2e3f4a5b6.
+
+Not yet verified:
+- Full pytest suite (requires a separate PostgreSQL test database).
+- Applying migrations to a disposable PostgreSQL database.
+- Live Brevo delivery with a verified sender.
+- Live Supabase/Render connectivity.
+
+Do not run migrations against production until the migration chain has been
+tested on a separate database and the existing database has a backup.
