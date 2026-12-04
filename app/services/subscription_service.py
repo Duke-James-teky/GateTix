@@ -199,8 +199,23 @@ def expire_due(db: Session, user_id: int | None = None) -> int:
         return 0
 
     for subscription in expired:
+        # If a renewal checkout was opened before the current period ended,
+        # let it finish. The old access still expires now, but a verified
+        # renewal can reactivate the subscription for the next paid period.
+        pending_renewal = db.scalar(
+            select(SubscriptionPayment.id)
+            .where(
+                SubscriptionPayment.subscription_id == subscription.id,
+                SubscriptionPayment.status == "pending",
+                SubscriptionPayment.period_start.is_not(None),
+                SubscriptionPayment.period_start >= subscription.current_period_end,
+            )
+            .limit(1)
+        )
         subscription.status = (
-            "cancelled" if subscription.cancel_at_period_end else "expired"
+            "expired"
+            if pending_renewal is not None or not subscription.cancel_at_period_end
+            else "cancelled"
         )
         subscription.ended_at = now
         _log_event(
