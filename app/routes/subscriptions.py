@@ -3,7 +3,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -19,6 +19,8 @@ from app.models.subscriptions import (
 from app.models.user import User
 from app.schemas.subscriptions import (
     AdminSubscriptionRead,
+    AiReply,
+    ConciergeRequest,
     CancelSubscriptionRequest,
     CreditSummary,
     CreditAdjustment,
@@ -34,8 +36,9 @@ from app.schemas.subscriptions import (
     UsageRead,
     VerifySubscriptionRequest,
 )
-from app.services import subscription_service
+from app.services import ai_service, subscription_service
 from app.services.subscription_seed import ensure_default_plans
+from app.services.ai_service import AIProviderUnavailableError
 
 
 router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
@@ -87,6 +90,59 @@ def my_ai_usage(
 ):
     return subscription_service.usage(db, current_user.id, limit)
 
+
+
+@router.post("/ai/concierge", response_model=AiReply)
+def ai_concierge(
+    data: ConciergeRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+    audience: Literal["attendee", "organiser"] = "attendee",
+):
+    """AI concierge. One credit is charged only after a successful response."""
+    subscription_service.assert_ai_access(db, current_user, audience)
+    subscription_service.assert_ai_rate(db, current_user.id)
+
+    conversation = []
+    for item in data.history[-12:]:
+        conversation.append(f"{item.role}: {item.content}")
+    conversation.append(f"user: {data.message}")
+
+    try:
+        result = ai_service.generate_text(
+            system_prompt=(
+                "You are the GateTix event-discovery and platform-help assistant. "
+                "Be clear, practical and concise. Do not invent event listings, "
+                "ticket availability, prices, platform policies or payment status. "
+                "If a user needs current event inventory, direct them to search "
+                "the live GateTix event catalogue. Never claim to have booked or "
+                "paid for anything."
+            ),
+            user_prompt="\\n".join(conversation),
+        )
+    except AIProviderUnavailableError:
+        subscription_service.record_ai_failure(
+            db, current_user, audience, "concierge", "provider_unavailable"
+        )
+        raise
+
+    credits = subscription_service.consume_credits(
+        db,
+        current_user,
+        audience,
+        "concierge",
+        1,
+        provider=result.get("provider", ""),
+        model=result.get("model", ""),
+        prompt_tokens=result.get("prompt_tokens"),
+        completion_tokens=result.get("completion_tokens"),
+    )
+    return AiReply(
+        reply=result["text"],
+        events=[],
+        credits=credits,
+        provider=result.get("provider", ""),
+    )
 
 @router.post("/start", response_model=StartSubscriptionResponse)
 def start_subscription(
@@ -229,6 +285,8 @@ def admin_change_subscription_status(
         raise NotFoundError("Subscription not found")
 
     if data.status == "active":
+        if subscription.status != "suspended":
+            raise ConflictError("Only a suspended subscription can be resumed")
         existing = subscription_service.active_subscription(
             db, subscription.user_id, subscription.audience
         )
@@ -280,7 +338,10 @@ def admin_subscription_revenue(admin: AdminUser, db: DbSession):
     ).one()
     settings = get_settings()
     token_total = int(db.scalar(
-        select(func.coalesce(func.sum(AiUsageRecord.prompt_tokens + AiUsageRecord.completion_tokens), 0))
+        select(func.coalesce(func.sum(
+            func.coalesce(AiUsageRecord.prompt_tokens, 0)
+            + func.coalesce(AiUsageRecord.completion_tokens, 0)
+        ), 0))
     ) or 0)
     estimated_cost = token_total * settings.ai_estimated_cost_per_1k_tokens_minor // 1000
     return SubscriptionRevenueRead(
