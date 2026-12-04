@@ -119,7 +119,7 @@ def ai_concierge(
                 "the live GateTix event catalogue. Never claim to have booked or "
                 "paid for anything."
             ),
-            user_prompt="\\n".join(conversation),
+            user_prompt="\n".join(conversation),
         )
     except AIProviderUnavailableError:
         subscription_service.record_ai_failure(
@@ -228,7 +228,7 @@ def admin_update_plan(
     if plan is None:
         raise NotFoundError("Subscription plan not found")
 
-    changes = data.model_dump(exclude_unset=True)
+    changes = data.model_dump(exclude_unset=True, exclude_none=True)
     for key, value in changes.items():
         setattr(plan, key, value)
     record_admin_action(
