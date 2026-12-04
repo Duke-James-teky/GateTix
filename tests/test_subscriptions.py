@@ -36,8 +36,11 @@ def test_subscription_overview_requires_login(client):
 
 
 def test_subscription_overview_reports_disabled_ai_by_default(
-    client, make_user, auth
+    client, make_user, auth, monkeypatch
 ):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "ai_provider", "disabled")
     admin = make_user(role=UserRole.ADMIN)
     headers = auth(admin)
     assert client.post(
