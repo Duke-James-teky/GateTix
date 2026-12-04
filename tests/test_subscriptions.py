@@ -1,0 +1,116 @@
+from app.models.enums import UserRole
+
+
+API = "/api/v1"
+
+
+def test_subscription_catalog_is_public_and_seed_is_idempotent(client, make_user, auth):
+    admin = make_user(role=UserRole.ADMIN)
+    headers = auth(admin)
+
+    first = client.post(f"{API}/admin/subscriptions/seed-defaults", headers=headers)
+    second = client.post(f"{API}/admin/subscriptions/seed-defaults", headers=headers)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert {plan["code"] for plan in first.json()} == {
+        "attendee_free",
+        "organiser_starter",
+    }
+    assert {plan["code"] for plan in second.json()} == {
+        "attendee_free",
+        "organiser_starter",
+    }
+
+    public = client.get(f"{API}/subscriptions/plans")
+    assert public.status_code == 200
+    assert {plan["code"] for plan in public.json()} == {
+        "attendee_free",
+        "organiser_starter",
+    }
+
+
+def test_subscription_overview_requires_login(client):
+    response = client.get(f"{API}/subscriptions/me")
+    assert response.status_code == 401
+
+
+def test_subscription_overview_reports_disabled_ai_by_default(
+    client, make_user, auth
+):
+    admin = make_user(role=UserRole.ADMIN)
+    headers = auth(admin)
+    assert client.post(
+        f"{API}/admin/subscriptions/seed-defaults", headers=headers
+    ).status_code == 200
+
+    attendee = make_user(role=UserRole.ATTENDEE)
+    response = client.get(
+        f"{API}/subscriptions/me", headers=auth(attendee)
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ai_available"] is False
+    assert body["entitlements"]["attendee_plan_code"] == "attendee_free"
+    assert body["entitlements"]["organiser_plan_code"] == "organiser_starter"
+
+
+def test_attendee_can_start_and_cancel_a_simulated_paid_subscription(
+    client, make_user, auth
+):
+    admin = make_user(role=UserRole.ADMIN)
+    admin_headers = auth(admin)
+    plan_response = client.post(
+        f"{API}/admin/subscriptions/plans",
+        headers=admin_headers,
+        json={
+            "code": "attendee_plus_test",
+            "audience": "attendee",
+            "name": "Plus Test",
+            "price_minor": 150000,
+            "annual_price_minor": 1500000,
+            "currency": "NGN",
+            "ai_credits_monthly": 25,
+            "capabilities": ["ai"],
+            "benefits": ["AI event discovery"],
+            "rank": 1,
+        },
+    )
+    assert plan_response.status_code == 201
+
+    attendee = make_user(role=UserRole.ATTENDEE)
+    headers = auth(attendee)
+    started = client.post(
+        f"{API}/subscriptions/start",
+        headers=headers,
+        json={"plan_code": "attendee_plus_test", "billing_period": "monthly"},
+    )
+
+    assert started.status_code == 200
+    body = started.json()
+    assert body["activated"] is True
+    assert body["subscription"]["status"] == "active"
+    assert body["payment"]["status"] == "successful"
+
+    credits = client.get(f"{API}/subscriptions/credits/attendee", headers=headers)
+    assert credits.status_code == 200
+    assert credits.json()["allowance"] == 25
+    assert credits.json()["remaining"] == 25
+
+    cancelled = client.post(
+        f'{API}/subscriptions/{body["subscription"]["id"]}/cancel',
+        headers=headers,
+        json={"immediate": False},
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["cancel_at_period_end"] is True
+
+
+def test_non_admin_cannot_manage_subscription_plans(client, make_user, auth):
+    attendee = make_user(role=UserRole.ATTENDEE)
+    response = client.post(
+        f"{API}/admin/subscriptions/seed-defaults",
+        headers=auth(attendee),
+    )
+    assert response.status_code == 403
