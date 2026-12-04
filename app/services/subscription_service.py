@@ -740,6 +740,11 @@ def settle_payment(
                 "The payment details do not match this subscription. Please contact support."
             )
 
+    if subscription.status == "cancelled" and provider_data is None:
+        raise ConflictError(
+            "This checkout was cancelled before verification and cannot be activated."
+        )
+
     payment.status = "successful"
     payment.verified_at = payment.verified_at or now
     payment.paid_at = payment.paid_at or now
