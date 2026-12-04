@@ -198,6 +198,8 @@ def admin_list_plans(admin: AdminUser, db: DbSession):
 
 @admin_router.post("/plans", response_model=PlanRead, status_code=201)
 def admin_create_plan(data: PlanCreate, admin: AdminUser, db: DbSession):
+    if data.code in {"attendee_free", "organiser_starter"}:
+        raise ConflictError("That plan code is reserved for a built-in free plan")
     if db.scalar(select(SubscriptionPlan.id).where(SubscriptionPlan.code == data.code)):
         raise ConflictError("A plan with this code already exists")
 
