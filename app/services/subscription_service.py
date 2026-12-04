@@ -549,11 +549,24 @@ def _reusable_pending(
         .order_by(SubscriptionPayment.id.desc())
     )
 
-    if payment is None or not payment.authorization_url:
+    if payment is None:
         return None
 
-    return subscription, payment
+    if payment.authorization_url:
+        return subscription, payment
 
+    created_at = _aware(payment.created_at)
+    if created_at is not None and created_at > _now() - timedelta(minutes=10):
+        raise ConflictError(
+            "Your checkout is still being prepared. Please retry in a moment."
+        )
+
+    payment.status = "abandoned"
+    payment.gateway_response = "Checkout preparation expired before a URL was created."
+    subscription.status = "cancelled"
+    subscription.ended_at = _now()
+    db.commit()
+    return None
 
 def _create_paid_subscription(
     db: Session,
@@ -846,11 +859,6 @@ def start_subscription(
     billing_period: str,
 ) -> dict:
     """Begin (or switch to) a plan. Paid plans wait for verified payment."""
-    db.scalar(
-        select(User)
-        .where(User.id == user.id)
-        .with_for_update()
-    )
     plan = get_plan(db, plan_code)
 
     if not plan.is_active:
@@ -865,6 +873,12 @@ def start_subscription(
         )
 
     expire_due(db, user.id)
+
+    db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+    )
 
     price = plan_price(plan, billing_period)
     current = active_subscription(db, user.id, plan.audience)
