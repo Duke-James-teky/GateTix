@@ -229,6 +229,21 @@ def admin_update_plan(
         raise NotFoundError("Subscription plan not found")
 
     changes = data.model_dump(exclude_unset=True, exclude_none=True)
+    if plan.code in {"attendee_free", "organiser_starter"}:
+        protected = {
+            "price_minor",
+            "annual_price_minor",
+            "ai_credits_monthly",
+            "capabilities",
+            "rank",
+            "is_active",
+        }
+        if protected.intersection(changes):
+            raise ConflictError(
+                "Built-in free plans must remain free and active. "
+                "Their price, AI credits, capabilities, rank and active state "
+                "cannot be changed."
+            )
     for key, value in changes.items():
         setattr(plan, key, value)
     record_admin_action(
