@@ -74,7 +74,7 @@ def test_forgot_password_sends_reset_email(
     assert email["recipient"] == user.email
     assert email["subject"] == "Reset your GateTix password"
     assert "GateTix Team" in email["body"]
-    assert "10 minutes" in email["body"]
+    assert "30 minutes" in email["body"]
 
     token = extract_reset_token(email["body"])
 
@@ -344,47 +344,46 @@ def test_password_reset_email_failure_keeps_generic_response(
     )
 
 
-def test_a_new_reset_link_immediately_replaces_the_previous_one(
+def test_a_new_reset_link_does_not_invalidate_another_unexpired_link(
     client,
     db,
     make_user,
     captured_emails,
 ):
-    """No cooldown and no waiting for expiry: the newest link wins at once."""
+    """A second email request must not invalidate a still-live earlier link."""
     user = make_user(email="rotate-reset@example.com")
 
     assert request_reset(client, user.email).status_code == 200
     first_token = extract_reset_token(captured_emails[0]["body"])
 
-    # Ask again straight away.
+    # Ask again straight away. Both links should remain valid until one succeeds.
     assert request_reset(client, user.email).status_code == 200
     second_token = extract_reset_token(captured_emails[1]["body"])
 
     assert second_token != first_token
-    assert "10 minutes" in captured_emails[1]["body"]
+    assert "30 minutes" in captured_emails[1]["body"]
 
-    # Exactly one token survives, and it is the newest one.
     records = db.query(PasswordResetToken).filter(
         PasswordResetToken.user_id == user.id
     ).all()
 
-    assert len(records) == 1
-    assert records[0].token_hash == hashlib.sha256(
-        second_token.encode("utf-8")
-    ).hexdigest()
-    assert records[0].used_at is None
+    assert len(records) == 2
+    stored_hashes = {record.token_hash for record in records}
+    assert hashlib.sha256(first_token.encode("utf-8")).hexdigest() in stored_hashes
+    assert hashlib.sha256(second_token.encode("utf-8")).hexdigest() in stored_hashes
 
-    # The replaced link is dead immediately.
-    assert client.post(
+    # Either email can be used. Once one succeeds, the remaining links are revoked.
+    first_response = client.post(
         "/api/v1/auth/reset-password",
         json={"token": first_token, "new_password": "FirstNew123"},
-    ).status_code == 400
+    )
+    assert first_response.status_code == 200
 
-    assert client.post(
+    second_response = client.post(
         "/api/v1/auth/reset-password",
         json={"token": second_token, "new_password": "SecondNew123"},
-    ).status_code == 200
-
+    )
+    assert second_response.status_code == 400
 
 def test_an_expired_reset_link_can_be_replaced_without_registering_again(
     client,
