@@ -825,6 +825,10 @@ def settle_payment(
         started = payment.period_start
 
     _activate(db, subscription, plan, started=started)
+    # Keep the amount and currency that this exact checkout paid, even if an
+    # administrator edited the plan price while the customer was at checkout.
+    subscription.price_minor = payment.amount_minor
+    subscription.currency = payment.currency
 
     if payment.period_end is None or payment.period_end < subscription.current_period_end:
         payment.period_end = subscription.current_period_end
@@ -842,6 +846,11 @@ def start_subscription(
     billing_period: str,
 ) -> dict:
     """Begin (or switch to) a plan. Paid plans wait for verified payment."""
+    db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+    )
     plan = get_plan(db, plan_code)
 
     if not plan.is_active:
@@ -1058,6 +1067,12 @@ def renew_subscription(
         )
     if subscription.status not in {"active", "expired"}:
         raise ConflictError("Only an active or expired subscription can be renewed")
+
+    db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+    )
 
     plan = db.get(SubscriptionPlan, subscription.plan_id)
     if plan is None or plan.rank == 0:
