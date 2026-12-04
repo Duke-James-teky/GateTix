@@ -465,3 +465,75 @@ def test_paystack_webhook_activates_subscription_without_browser_callback(
     payments = client.get(f"{API}/subscriptions/payments", headers=headers)
     assert payments.status_code == 200
     assert payments.json()[0]["status"] == "successful"
+
+
+
+def test_verified_amount_mismatch_is_recorded_but_never_activates_plan(
+    client, make_user, auth, monkeypatch
+):
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "payment_mode", "test")
+    monkeypatch.setattr("app.services.paystack_service.is_configured", lambda: True)
+    monkeypatch.setattr(
+        "app.services.paystack_service.initialize_transaction",
+        lambda **kwargs: {
+            "authorization_url": "https://checkout.paystack.com/mismatch-reference",
+            "access_code": "mismatch-access-code",
+        },
+    )
+
+    admin = make_user(role=UserRole.ADMIN)
+    plan_response = client.post(
+        f"{API}/admin/subscriptions/plans",
+        headers=auth(admin),
+        json={
+            "code": "attendee_mismatch_test",
+            "audience": "attendee",
+            "name": "Mismatch Test",
+            "price_minor": 150000,
+            "annual_price_minor": 1500000,
+            "currency": "NGN",
+            "rank": 1,
+        },
+    )
+    assert plan_response.status_code == 201
+
+    attendee = make_user(role=UserRole.ATTENDEE)
+    headers = auth(attendee)
+    started = client.post(
+        f"{API}/subscriptions/start",
+        headers=headers,
+        json={"plan_code": "attendee_mismatch_test", "billing_period": "monthly"},
+    )
+    assert started.status_code == 200
+    reference = started.json()["reference"]
+
+    monkeypatch.setattr(
+        "app.services.paystack_service.verify_transaction",
+        lambda _reference: {
+            "status": "success",
+            "reference": reference,
+            "amount": 149999,
+            "currency": "NGN",
+            "gateway_response": "Approved",
+            "channel": "card",
+        },
+    )
+    verified = client.post(
+        f"{API}/subscriptions/verify",
+        headers=headers,
+        json={"reference": reference},
+    )
+    assert verified.status_code == 409
+    assert "payment was received" in verified.json()["detail"].lower()
+
+    payments = client.get(f"{API}/subscriptions/payments", headers=headers)
+    assert payments.status_code == 200
+    assert payments.json()[0]["status"] == "successful"
+    assert "mismatch" in payments.json()[0]["gateway_response"].lower()
+
+    overview = client.get(f"{API}/subscriptions/me", headers=headers)
+    assert overview.status_code == 200
+    assert overview.json()["attendee"] is None
