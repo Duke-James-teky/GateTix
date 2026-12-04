@@ -24,6 +24,7 @@ from app.routes import (
     refunds,
     reports,
     series,
+    subscriptions,
     tickets,
     tiers,
     users,
@@ -75,6 +76,8 @@ app = FastAPI(
         {"name": "Community", "description": "Communities, membership and announcements."},
         {"name": "Notifications", "description": "In-app notifications."},
         {"name": "Admin", "description": "Platform administration."},
+        {"name": "Subscriptions", "description": "Membership, organiser plans and AI credits."},
+        {"name": "Admin subscriptions", "description": "Subscription plans, revenue and credit administration."},
     ],
 )
 
@@ -114,6 +117,8 @@ app.include_router(waitlist.router, prefix=API_PREFIX)
 app.include_router(admin.router, prefix=API_PREFIX)
 app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(insights.router, prefix=API_PREFIX)
+app.include_router(subscriptions.router, prefix=API_PREFIX)
+app.include_router(subscriptions.admin_router, prefix=API_PREFIX)
 
 
 
