@@ -1,3 +1,7 @@
+import hashlib
+import hmac
+import json
+
 from app.models.enums import UserRole
 
 
@@ -370,3 +374,94 @@ def test_immediately_cancelled_subscription_cannot_be_renewed(
     )
     assert renewed.status_code == 409
     assert "start a new subscription" in renewed.json()["detail"].lower()
+
+
+
+def test_paystack_webhook_activates_subscription_without_browser_callback(
+    client, make_user, auth, paystack_mode, fake_paystack
+):
+    admin = make_user(role=UserRole.ADMIN)
+    plan_response = client.post(
+        f"{API}/admin/subscriptions/plans",
+        headers=auth(admin),
+        json={
+            "code": "attendee_webhook_test",
+            "audience": "attendee",
+            "name": "Webhook Test",
+            "price_minor": 150000,
+            "annual_price_minor": 1500000,
+            "currency": "NGN",
+            "rank": 1,
+        },
+    )
+    assert plan_response.status_code == 201
+
+    attendee = make_user(role=UserRole.ATTENDEE)
+    headers = auth(attendee)
+    started = client.post(
+        f"{API}/subscriptions/start",
+        headers=headers,
+        json={"plan_code": "attendee_webhook_test", "billing_period": "monthly"},
+    )
+    assert started.status_code == 200
+    assert started.json()["activated"] is False
+    reference = started.json()["reference"]
+
+    fake_paystack["verify"][reference] = {
+        "id": 9002,
+        "reference": reference,
+        "status": "success",
+        "amount": 150000,
+        "currency": "NGN",
+        "channel": "card",
+        "gateway_response": "Successful",
+    }
+    body = json.dumps(
+        {
+            "event": "charge.success",
+            "data": {
+                "id": 9002,
+                "reference": reference,
+                "status": "success",
+                "amount": 150000,
+                "currency": "NGN",
+            },
+        }
+    ).encode()
+    signature = hmac.new(
+        b"whsec_unit", body, hashlib.sha512
+    ).hexdigest()
+
+    webhook = client.post(
+        f"{API}/payments/webhook/paystack",
+        content=body,
+        headers={
+            "content-type": "application/json",
+            "x-paystack-signature": signature,
+        },
+    )
+    assert webhook.status_code == 200
+    assert webhook.json() == {
+        "status": "processed",
+        "result": "subscription_activated",
+    }
+
+    repeated = client.post(
+        f"{API}/payments/webhook/paystack",
+        content=body,
+        headers={
+            "content-type": "application/json",
+            "x-paystack-signature": signature,
+        },
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["status"] == "duplicate"
+
+    overview = client.get(f"{API}/subscriptions/me", headers=headers)
+    assert overview.status_code == 200
+    assert overview.json()["attendee"]["status"] == "active"
+    assert overview.json()["attendee"]["plan_code"] == "attendee_webhook_test"
+
+    payments = client.get(f"{API}/subscriptions/payments", headers=headers)
+    assert payments.status_code == 200
+    assert payments.json()[0]["status"] == "successful"
