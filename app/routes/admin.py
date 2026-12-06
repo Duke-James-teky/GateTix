@@ -259,8 +259,17 @@ def decide_refund(
 def recent_activity(
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    action: Annotated[str | None, Query(max_length=80)] = None,
+    target_type: Annotated[str | None, Query(max_length=40)] = None,
+    actor_id: Annotated[int | None, Query(gt=0)] = None,
 ):
-    return admin_service.list_activity(db, limit)
+    return admin_service.list_activity(
+        db,
+        limit,
+        action=action,
+        target_type=target_type,
+        actor_id=actor_id,
+    )
 
 
 @router.get(

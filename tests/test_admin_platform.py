@@ -213,3 +213,64 @@ def test_admin_can_review_and_hide_a_community_without_deleting_members(
     assert hidden.status_code == 200
     assert hidden.json()["is_public"] is False
     assert hidden.json()["member_count"] == 1
+
+
+
+def test_administrator_checkin_device_controls_revoke_device_key(
+    client, auth, db, make_user, make_event
+):
+    from app.models.growth import CheckinDevice
+
+    admin = make_user(role=UserRole.ADMIN)
+    owner = make_user(role=UserRole.ORGANISER)
+    event = make_event(owner)
+    device = CheckinDevice(
+        event_id=event.id,
+        user_id=owner.id,
+        device_key_hash="a" * 64,
+        label="Front gate tablet",
+        is_active=True,
+    )
+    db.add(device)
+    db.commit()
+    db.refresh(device)
+
+    listed = client.get(
+        f"{API}/admin/checkin-devices",
+        params={"is_active": True},
+        headers=auth(admin),
+    )
+    assert listed.status_code == 200
+    assert any(item["id"] == device.id for item in listed.json()["items"])
+    assert all("device_key_hash" not in item for item in listed.json()["items"])
+
+    revoked = client.patch(
+        f"{API}/admin/checkin-devices/{device.id}",
+        json={"is_active": False},
+        headers=auth(admin),
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["is_active"] is False
+
+
+def test_admin_event_audit_preserves_the_actual_previous_status(
+    client, auth, make_user, make_event
+):
+    admin = make_user(role=UserRole.ADMIN)
+    event = make_event(make_user(role=UserRole.ORGANISER))
+
+    response = client.patch(
+        f"{API}/admin/events/{event.id}",
+        json={"status": "suspended"},
+        headers=auth(admin),
+    )
+    assert response.status_code == 200
+
+    activity = client.get(
+        f"{API}/admin/activity", headers=auth(admin)
+    ).json()
+    moderation = next(
+        item for item in activity if item["action"] == "event.suspended"
+    )
+    assert moderation["details"]["previous_status"] == "published"
+    assert moderation["details"]["new_status"] == "suspended"
