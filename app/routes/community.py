@@ -7,6 +7,7 @@ from app.core.dependencies import (
     CurrentUser,
     DbSession,
     OrganiserUser,
+    OptionalUser,
 )
 from app.core.rate_limit import upload_limit
 from app.routes.responses import (
@@ -93,8 +94,10 @@ def list_joined_communities(user: CurrentUser, db: DbSession):
     summary="Get a community profile",
     responses={**NOT_FOUND},
 )
-def get_community(community_id: int, db: DbSession):
-    community = community_service.get_public_community(db, community_id)
+def get_community(
+    community_id: int, db: DbSession, user: OptionalUser
+):
+    community = community_service.get_viewable_community(db, community_id, user)
 
     return CommunityDetail(
         **CommunityRead.model_validate(community).model_dump(),
@@ -102,6 +105,18 @@ def get_community(community_id: int, db: DbSession):
             db, community.id
         ),
     )
+
+
+@router.get(
+    "/communities/{community_id}/membership",
+    response_model=CommunityMemberRead | None,
+    summary="Get my membership in a community",
+    responses={**UNAUTHORIZED, **NOT_FOUND},
+)
+def get_my_community_membership(
+    community_id: int, user: CurrentUser, db: DbSession
+):
+    return community_service.get_my_membership(db, community_id, user)
 
 
 @router.patch(
@@ -193,8 +208,9 @@ def list_members(
     community_id: int,
     db: DbSession,
     page_params: PageQuery,
+    user: OptionalUser,
 ):
-    return community_service.list_members(db, community_id, page_params)
+    return community_service.list_members(db, community_id, page_params, user)
 
 
 @router.post(
@@ -264,10 +280,10 @@ def remove_member(
     summary="List a community's events",
     responses={**NOT_FOUND},
 )
-def list_community_events(community_id: int, db: DbSession):
-    community_service.get_community(db, community_id)
-
-    return community_service.list_community_events(db, community_id)
+def list_community_events(
+    community_id: int, db: DbSession, user: OptionalUser
+):
+    return community_service.list_community_events(db, community_id, user)
 
 
 @router.post(
@@ -337,9 +353,10 @@ def publish_announcement(
 def list_community_announcements(
     community_id: int,
     db: DbSession,
+    user: OptionalUser,
 ):
     return community_service.list_community_announcements(
-        db, community_id
+        db, community_id, user
     )
 
 
