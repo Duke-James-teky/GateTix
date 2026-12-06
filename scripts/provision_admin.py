@@ -44,6 +44,10 @@ def main() -> None:
         if user is not None:
             if user.role == UserRole.ADMIN:
                 print("This account is already an administrator.")
+                if not user.is_email_verified:
+                    create_verification_code(db, user)
+                    print("A verification code has been sent. Verify the email before signing in.")
+                    return
                 reset = input("Reset its password now? [y/N]: ").strip().lower()
                 if reset not in {"y", "yes"}:
                     return
@@ -51,7 +55,7 @@ def main() -> None:
                 user.is_active = True
                 db.commit()
                 revoke_all_user_sessions(db, user.id)
-                print("Administrator password reset. No password was printed or stored in this script.")
+                print("Administrator password reset. Existing sessions were revoked.")
                 return
 
             if not user.is_email_verified:
