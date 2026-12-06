@@ -16,6 +16,7 @@ from app.database.session import SessionLocal
 from app.models.enums import UserRole
 from app.models.user import User
 from app.services.email_verification_service import create_verification_code
+from app.services.session_service import revoke_all_user_sessions
 
 
 def read_password() -> str:
@@ -49,6 +50,7 @@ def main() -> None:
                 user.hashed_password = hash_password(read_password())
                 user.is_active = True
                 db.commit()
+                revoke_all_user_sessions(db, user.id)
                 print("Administrator password reset. No password was printed or stored in this script.")
                 return
 
