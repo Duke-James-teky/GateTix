@@ -8,6 +8,7 @@ from app.schemas.crew import (
     CrewInvitationRespond,
     CrewMemberRead,
     CrewRoleUpdate,
+    CrewAssignmentRead,
 )
 from app.services import crew_service
 
@@ -32,8 +33,18 @@ def invite_team_member(
         event_id=event_id,
         actor=organiser,
         user_id=data.user_id,
+        email=data.email,
         role=data.role,
     )
+
+
+@router.get(
+    "/me/events",
+    response_model=list[CrewAssignmentRead],
+    summary="List my accepted event crew assignments",
+)
+def get_my_assignments(user: CurrentUser, db: DbSession):
+    return crew_service.list_my_assignments(db=db, actor=user)
 
 
 @router.get(

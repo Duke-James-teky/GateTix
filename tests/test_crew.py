@@ -448,3 +448,59 @@ def test_non_owner_cannot_remove_team_member(
 
     assert response.status_code == 403
     assert db.get(EventTeamMember, member.id) is not None
+
+
+
+def test_organiser_can_invite_by_account_email(
+    client, make_user, make_event, auth
+):
+    organiser = make_user(role=UserRole.ORGANISER)
+    attendee = make_user()
+    event = make_event(organiser)
+
+    response = client.post(
+        f"{API}/crew/events/{event.id}/invitations",
+        headers=auth(organiser),
+        json={"email": attendee.email.upper(), "role": "checkin"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["user_id"] == attendee.id
+    assert response.json()["role"] == "checkin"
+
+
+def test_user_can_list_only_their_accepted_crew_assignments(
+    client, db, make_user, make_event, auth
+):
+    organiser = make_user(role=UserRole.ORGANISER)
+    crew_member = make_user()
+    another_member = make_user()
+    event = make_event(organiser)
+
+    accepted = add_invitation(
+        db, event, organiser, crew_member, role="checkin", status="accepted"
+    )
+    add_invitation(
+        db, event, organiser, crew_member, role="finance", status="pending"
+    )
+    add_invitation(
+        db, event, organiser, another_member, role="manager", status="accepted"
+    )
+
+    response = client.get(
+        f"{API}/crew/me/events",
+        headers=auth(crew_member),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload) == 1
+    assert payload[0]["event_id"] == event.id
+    assert payload[0]["event_title"] == event.title
+    assert payload[0]["role"] == accepted.role
+    assert payload[0]["organiser_name"] == organiser.name
+
+
+def test_anonymous_user_cannot_list_crew_assignments(client):
+    response = client.get(f"{API}/crew/me/events")
+    assert response.status_code == 401
