@@ -137,3 +137,10 @@ class EventPromoterPerformanceRead(BaseModel):
     total_commission_minor: int
     total_reversed_commission_minor: int
     links: list[PromoterLinkPerformanceRead] = Field(default_factory=list)
+
+
+class ApprovedPromoterRead(BaseModel):
+    """Minimal identity data organisers need to assign an approved promoter."""
+
+    user_id: int
+    name: str

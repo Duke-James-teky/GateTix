@@ -20,6 +20,7 @@ from app.schemas.promoter import (
     EventPromoterPerformanceRead,
     PromoterApplicationDecision,
     PromoterApplicationRead,
+    ApprovedPromoterRead,
     PromoterLinkCreate,
     PromoterLinkRead,
     PromoterStatusRead,
@@ -94,6 +95,19 @@ def review_promoter_application(
         db, application_id, admin, decision
     )
 
+
+
+@router.get(
+    "/approved",
+    response_model=list[ApprovedPromoterRead],
+    summary="List approved promoters an organiser can assign",
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_approved_promoters(
+    organiser: OrganiserUser,
+    db: DbSession,
+):
+    return promoter_service.list_approved_promoters(db)
 
 
 @router.post(

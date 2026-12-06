@@ -64,6 +64,21 @@ def apply_to_become_promoter(
     return application
 
 
+def list_approved_promoters(db: Session) -> list[dict]:
+    """List active, approved promoters without exposing private account details."""
+    rows = db.execute(
+        select(User.id, User.name)
+        .join(PromoterProfile, PromoterProfile.user_id == User.id)
+        .where(
+            PromoterProfile.status == ApplicationStatus.APPROVED,
+            User.is_active.is_(True),
+        )
+        .group_by(User.id, User.name)
+        .order_by(func.lower(User.name), User.id)
+    ).all()
+    return [{"user_id": user_id, "name": name} for user_id, name in rows]
+
+
 def list_promoter_applications(
     db: Session,
     params: PageParams,

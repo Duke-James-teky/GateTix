@@ -235,3 +235,28 @@ def test_refund_reverses_existing_promoter_commission(
     assert refunded.status_code == 200
     db.refresh(ledger)
     assert ledger.status == "reversed"
+
+
+
+def test_only_organisers_can_list_approved_promoters(
+    client, db, make_user, auth
+):
+    organiser = make_user(role=UserRole.ORGANISER)
+    attendee = make_user()
+    promoter = approved_promoter(db, make_user)
+
+    response = client.get(
+        f"{API}/promoters/approved",
+        headers=auth(organiser),
+    )
+    assert response.status_code == 200
+    assert any(
+        item["user_id"] == promoter.id and item["name"] == promoter.name
+        for item in response.json()
+    )
+
+    denied = client.get(
+        f"{API}/promoters/approved",
+        headers=auth(attendee),
+    )
+    assert denied.status_code == 403
