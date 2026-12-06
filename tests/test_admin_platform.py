@@ -93,11 +93,35 @@ def test_non_administrators_cannot_use_admin_endpoints(
     attendee = make_user()
     organiser = make_user(role=UserRole.ORGANISER)
 
+    admin_paths = (
+        "/admin/users",
+        "/admin/orders",
+        "/admin/refunds",
+        "/admin/activity",
+        "/admin/analytics",
+        "/admin/communities",
+        "/admin/checkin-devices",
+        "/admin/sessions",
+    )
+
     for headers in (auth(attendee), auth(organiser)):
-        for path in ("/admin/users", "/admin/orders", "/admin/refunds", "/admin/activity"):
+        for path in admin_paths:
             assert client.get(f"{API}{path}", headers=headers).status_code == 403
 
-    assert client.get(f"{API}/admin/users").status_code == 401
+    for path in admin_paths:
+        assert client.get(f"{API}{path}").status_code == 401
+
+
+def test_administrators_can_load_their_personal_tickets_and_orders(
+    client, auth, make_user
+):
+    admin = make_user(role=UserRole.ADMIN)
+
+    for path in ("/tickets", "/orders"):
+        response = client.get(f"{API}{path}", headers=auth(admin))
+
+        assert response.status_code == 200
+        assert "items" in response.json()
 
 
 
