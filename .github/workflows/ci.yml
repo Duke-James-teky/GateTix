@@ -31,6 +31,7 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/gatetix_test
       SECRET_KEY: gate-tix-ci-only-secret-key-not-for-production-000000000000
       ENVIRONMENT: test
+      FRONTEND_BASE_URL: https://gatetix-frontend.pages.dev
       RATE_LIMIT_ENABLED: "false"
     steps:
       - name: Check out code
