@@ -1,6 +1,11 @@
 from fastapi import APIRouter, status
 
-from app.core.dependencies import BuyerUser, DbSession, OwnOrder
+from app.core.dependencies import (
+    BuyerUser,
+    DashboardViewerUser,
+    DbSession,
+    OwnOrder,
+)
 from app.core.exceptions import NotFoundError
 from app.routes.responses import (
     BAD_REQUEST,
@@ -52,7 +57,9 @@ def reserve(data: OrderCreate, buyer: BuyerUser, db: DbSession):
     description="Your own orders only, newest first, one page at a time.",
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
-def list_orders(buyer: BuyerUser, db: DbSession, page_params: PageQuery):
+def list_orders(
+    buyer: DashboardViewerUser, db: DbSession, page_params: PageQuery
+):
     return order_service.list_my_orders(db, buyer, page_params)
 
 
