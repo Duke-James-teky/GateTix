@@ -132,3 +132,54 @@ class AdminAnalyticsRead(BaseModel):
     ends_on: date
     sales_by_day: list[AdminDailySales] = Field(default_factory=list)
     checkins_by_day: list[AdminDailyCheckins] = Field(default_factory=list)
+
+
+
+class AdminCommunityRead(BaseModel):
+    """Safe community metadata for the administrator console."""
+
+    id: int
+    organiser_id: int
+    organiser_name: str
+    title: str
+    description: str
+    is_public: bool
+    member_count: int = 0
+    created_at: datetime
+
+
+class AdminCommunityVisibilityUpdate(BaseModel):
+    is_public: bool
+
+
+class AdminCheckinDeviceRead(BaseModel):
+    """A check-in device without its secret key hash."""
+
+    id: int
+    event_id: int
+    user_id: int
+    label: str
+    is_active: bool
+    last_synced_at: datetime | None = None
+    created_at: datetime
+
+
+class AdminCheckinDeviceUpdate(BaseModel):
+    is_active: bool
+
+
+class AdminSessionRead(BaseModel):
+    """An active login session, without refresh-token material."""
+
+    id: int
+    user_id: int
+    remember_me: bool
+    expires_at: datetime
+    last_used_at: datetime | None = None
+    created_at: datetime
+    revoked_at: datetime | None = None
+
+
+class AdminSessionRevokeResponse(BaseModel):
+    user_id: int
+    revoked_sessions: int

@@ -150,3 +150,66 @@ def test_admin_analytics_rejects_unsupported_date_windows(client, auth, make_use
 
     assert too_short.status_code == 422
     assert too_long.status_code == 422
+
+
+
+def test_admin_can_list_active_sessions_and_revoke_a_users_sessions(
+    client, auth, make_user
+):
+    admin = make_user(role=UserRole.ADMIN)
+    target = make_user()
+    target_headers = auth(target)
+    before = client.get(f"{API}/auth/me", headers=target_headers)
+    assert before.status_code == 200
+
+    sessions = client.get(f"{API}/admin/sessions", headers=auth(admin))
+    assert sessions.status_code == 200
+    assert all("refresh_token_hash" not in row for row in sessions.json()["items"])
+
+    revoked = client.post(
+        f"{API}/admin/users/{target.id}/revoke-sessions",
+        headers=auth(admin),
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["user_id"] == target.id
+    assert revoked.json()["revoked_sessions"] >= 1
+    assert client.get(f"{API}/auth/me", headers=target_headers).status_code == 401
+
+
+def test_admin_can_review_and_hide_a_community_without_deleting_members(
+    client, auth, db, make_user
+):
+    from app.models.growth import EventSeries, CommunityMembership
+
+    admin = make_user(role=UserRole.ADMIN)
+    owner = make_user(role=UserRole.ORGANISER)
+    member = make_user()
+    community = EventSeries(
+        organiser_id=owner.id,
+        title="Bonny Island Community",
+        description="Local events and updates",
+        is_public=True,
+    )
+    db.add(community)
+    db.flush()
+    db.add(CommunityMembership(
+        community_id=community.id,
+        user_id=member.id,
+        role="member",
+        status="active",
+    ))
+    db.commit()
+
+    listed = client.get(f"{API}/admin/communities", headers=auth(admin))
+    assert listed.status_code == 200
+    record = next(row for row in listed.json()["items"] if row["id"] == community.id)
+    assert record["member_count"] == 1
+
+    hidden = client.patch(
+        f"{API}/admin/communities/{community.id}/visibility",
+        json={"is_public": False},
+        headers=auth(admin),
+    )
+    assert hidden.status_code == 200
+    assert hidden.json()["is_public"] is False
+    assert hidden.json()["member_count"] == 1

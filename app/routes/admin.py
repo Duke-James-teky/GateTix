@@ -18,6 +18,12 @@ from app.routes.responses import (
 from app.schemas.admin import (
     AdminActivityRead,
     AdminAnalyticsRead,
+    AdminCommunityRead,
+    AdminCommunityVisibilityUpdate,
+    AdminCheckinDeviceRead,
+    AdminCheckinDeviceUpdate,
+    AdminSessionRead,
+    AdminSessionRevokeResponse,
     AdminUserUpdate,
     EventArtworkRead,
     EventArtworkUpdate,
@@ -414,3 +420,94 @@ def platform_analytics(
     days: Annotated[int, Query(ge=7, le=365)] = 30,
 ):
     return admin_service.get_admin_analytics(db, days=days)
+
+
+
+@router.get(
+    "/communities",
+    response_model=Page[AdminCommunityRead],
+    summary="List communities and event series",
+    description="Admin only. Lists community and recurring-series records with owner and active-member counts.",
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_communities(
+    db: DbSession,
+    page_params: PageQuery,
+    is_public: bool | None = Query(default=None),
+):
+    return admin_service.list_communities(db, page_params, is_public=is_public)
+
+
+@router.patch(
+    "/communities/{community_id}/visibility",
+    response_model=AdminCommunityRead,
+    summary="Change community visibility",
+    description="Admin only. Hides or restores a community. Membership records are preserved and the owner is notified.",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def set_community_visibility(
+    community_id: int,
+    data: AdminCommunityVisibilityUpdate,
+    admin: AdminUser,
+    db: DbSession,
+):
+    return admin_service.set_community_visibility(
+        db, community_id, admin, data.is_public
+    )
+
+
+@router.get(
+    "/checkin-devices",
+    response_model=Page[AdminCheckinDeviceRead],
+    summary="List check-in devices across the platform",
+    description="Admin only. Device keys and hashes are never returned.",
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_checkin_devices(
+    db: DbSession,
+    page_params: PageQuery,
+    is_active: bool | None = Query(default=None),
+):
+    return admin_service.list_checkin_devices(db, page_params, is_active=is_active)
+
+
+@router.patch(
+    "/checkin-devices/{device_id}",
+    response_model=AdminCheckinDeviceRead,
+    summary="Activate or revoke a check-in device",
+    description="Admin only. Revoking a device immediately prevents further offline scan uploads with its key. Previously synced scans remain recorded.",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **CONFLICT},
+)
+def update_checkin_device(
+    device_id: int,
+    data: AdminCheckinDeviceUpdate,
+    admin: AdminUser,
+    db: DbSession,
+):
+    return admin_service.set_checkin_device_active(db, device_id, admin, data)
+
+
+@router.get(
+    "/sessions",
+    response_model=Page[AdminSessionRead],
+    summary="List active user sessions",
+    description="Admin only. Lists active sessions without exposing refresh tokens or hashes.",
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def list_active_sessions(db: DbSession, page_params: PageQuery):
+    return admin_service.list_active_sessions(db, page_params)
+
+
+@router.post(
+    "/users/{user_id}/revoke-sessions",
+    response_model=AdminSessionRevokeResponse,
+    summary="Sign a user out of all devices",
+    description="Admin only. Revokes every currently active session for the selected user and records the action.",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def revoke_user_sessions(
+    user_id: int,
+    admin: AdminUser,
+    db: DbSession,
+):
+    return admin_service.revoke_user_sessions(db, user_id, admin)
