@@ -98,3 +98,55 @@ def test_non_administrators_cannot_use_admin_endpoints(
             assert client.get(f"{API}{path}", headers=headers).status_code == 403
 
     assert client.get(f"{API}/admin/users").status_code == 401
+
+
+
+def test_administrator_accounts_cannot_be_deactivated_from_user_management(
+    client, auth, make_user
+):
+    admin = make_user(role=UserRole.ADMIN)
+    other_admin = make_user(role=UserRole.ADMIN)
+
+    response = client.patch(
+        f"{API}/admin/users/{other_admin.id}",
+        json={"is_active": False},
+        headers=auth(admin),
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Administrator accounts cannot be deactivated through user management"
+    )
+    assert client.get(f"{API}/auth/me", headers=auth(other_admin)).status_code == 200
+
+
+def test_admin_analytics_returns_complete_daily_series(client, auth, make_user):
+    admin = make_user(role=UserRole.ADMIN)
+
+    response = client.get(
+        f"{API}/admin/analytics",
+        params={"days": 7},
+        headers=auth(admin),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["days"] == 7
+    assert len(body["sales_by_day"]) == 7
+    assert len(body["checkins_by_day"]) == 7
+    assert body["sales_by_day"][0]["day"] == body["checkins_by_day"][0]["day"]
+    assert body["sales_by_day"][-1]["day"] == body["checkins_by_day"][-1]["day"]
+
+
+def test_admin_analytics_rejects_unsupported_date_windows(client, auth, make_user):
+    admin = make_user(role=UserRole.ADMIN)
+
+    too_short = client.get(
+        f"{API}/admin/analytics", params={"days": 2}, headers=auth(admin)
+    )
+    too_long = client.get(
+        f"{API}/admin/analytics", params={"days": 366}, headers=auth(admin)
+    )
+
+    assert too_short.status_code == 422
+    assert too_long.status_code == 422

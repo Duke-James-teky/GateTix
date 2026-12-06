@@ -30,6 +30,7 @@ from app.models.ticket_tier import TicketTier
 from app.models.user import User
 from app.schemas.payments import RefundDecision, RefundRequestCreate
 from app.services import email_templates, notification_service, paystack_service
+from app.services.audit_service import record_admin_action
 from app.services.payment_service import find_successful_payment
 from app.services.promoter_service import reverse_commission_for_refund
 from app.utils.pagination import PageParams, paginate
@@ -514,6 +515,19 @@ def decide_refund_request(
 
     if decision.status == "rejected":
         refund.status = "rejected"
+        record_admin_action(
+            db,
+            actor_id=admin.id,
+            action="refund.rejected",
+            target_type="refund_request",
+            target_id=refund.id,
+            details={
+                "order_id": refund.order_id,
+                "status": "rejected",
+                "amount_minor": refund.amount_minor,
+                "currency": refund.currency,
+            },
+        )
         db.flush()
 
         buyer = db.get(User, refund.requested_by)
@@ -540,6 +554,19 @@ def decide_refund_request(
         return _reload_refund(db, refund.id)
 
     refund.status = "approved"
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action="refund.approved",
+        target_type="refund_request",
+        target_id=refund.id,
+        details={
+            "order_id": refund.order_id,
+            "status": "approved",
+            "amount_minor": refund.amount_minor,
+            "currency": refund.currency,
+        },
+    )
     db.commit()
 
     refund, provider_status = _provider_refund(db, refund)

@@ -20,6 +20,7 @@ from app.models.order import Order
 from app.models.user import User
 from app.schemas.promoter import PromoterApplicationDecision, PromoterLinkCreate
 from app.services import email_templates, notification_service
+from app.services.audit_service import record_admin_action
 from app.utils.pagination import PageParams, paginate
 
 
@@ -132,6 +133,18 @@ def review_promoter_application(
             resource_id=application.id,
             email=email_templates.promoter_decision(applicant.name, approved),
         )
+
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action=f"promoter_application.{application.status.value}",
+        target_type="promoter_application",
+        target_id=application.id,
+        details={
+            "user_id": application.user_id,
+            "status": application.status.value,
+        },
+    )
 
     db.commit()
 

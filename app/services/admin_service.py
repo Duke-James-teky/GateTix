@@ -2,7 +2,8 @@
 
 
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
 
@@ -28,12 +29,14 @@ from app.models.order import Order
 from app.models.payments import RefundRequest
 
 from app.models.user import User
+from app.models.ticket import Ticket
 
 from app.schemas.admin import (
     AdminUserUpdate,
     EventArtworkUpdate,
     EventModeration,
     PlatformStats,
+    AdminAnalyticsRead,
 )
 
 from app.services import media_service, notification_service
@@ -228,6 +231,7 @@ def moderate_event(
 
 
 
+    previous_status = str(event.status)
     event.status = target
 
 
@@ -246,7 +250,7 @@ def moderate_event(
 
             target_id=event.id,
 
-            details={"previous_status": str(event.status)},
+            details={"previous_status": previous_status, "new_status": target.value},
 
         )
 
@@ -455,6 +459,11 @@ def set_user_active(
         )
 
 
+
+    if user.role == UserRole.ADMIN:
+        raise ForbiddenError(
+            "Administrator accounts cannot be deactivated through user management"
+        )
 
     user.is_active = data.is_active
 
@@ -714,3 +723,102 @@ def list_activity(db: Session, limit: int = 50) -> list[dict]:
 
     return activity
 
+
+
+
+def get_admin_analytics(db: Session, *, days: int = 30) -> AdminAnalyticsRead:
+    """Return daily paid ticket sales and check-ins in the Africa/Lagos timezone.
+
+    Revenue remains grouped by currency. The function creates every calendar
+    day in the selected period, including days with no activity, so chart
+    timelines are stable and do not visually skip zero-activity days.
+    """
+    local_tz = ZoneInfo("Africa/Lagos")
+    today = datetime.now(local_tz).date()
+    starts_on = today - timedelta(days=days - 1)
+    ends_on = today
+    start_at = datetime.combine(starts_on, time.min, tzinfo=local_tz).astimezone(
+        timezone.utc
+    )
+    end_at = datetime.combine(
+        ends_on + timedelta(days=1), time.min, tzinfo=local_tz
+    ).astimezone(timezone.utc)
+
+    daily_sales: dict[date, dict] = {
+        starts_on + timedelta(days=offset): {
+            "day": starts_on + timedelta(days=offset),
+            "paid_orders": 0,
+            "tickets_sold": 0,
+            "revenue": {},
+        }
+        for offset in range(days)
+    }
+    daily_checkins: dict[date, int] = {
+        starts_on + timedelta(days=offset): 0
+        for offset in range(days)
+    }
+
+    sales_rows = db.execute(
+        select(Order.paid_at, Order.currency, Order.quantity, Order.total_minor)
+        .where(
+            Order.status == OrderStatus.PAID,
+            Order.paid_at.is_not(None),
+            Order.paid_at >= start_at,
+            Order.paid_at < end_at,
+        )
+    ).all()
+
+    for paid_at, currency, quantity, amount_minor in sales_rows:
+        if paid_at.tzinfo is None:
+            paid_at = paid_at.replace(tzinfo=timezone.utc)
+        day = paid_at.astimezone(local_tz).date()
+        bucket = daily_sales.get(day)
+        if bucket is None:
+            continue
+        bucket["paid_orders"] += 1
+        bucket["tickets_sold"] += int(quantity or 0)
+        currency_key = str(currency)
+        bucket["revenue"][currency_key] = (
+            bucket["revenue"].get(currency_key, 0) + int(amount_minor or 0)
+        )
+
+    checkin_rows = db.scalars(
+        select(Ticket.checked_in_at).where(
+            Ticket.status == "used",
+            Ticket.checked_in_at.is_not(None),
+            Ticket.checked_in_at >= start_at,
+            Ticket.checked_in_at < end_at,
+        )
+    ).all()
+
+    for checked_in_at in checkin_rows:
+        if checked_in_at.tzinfo is None:
+            checked_in_at = checked_in_at.replace(tzinfo=timezone.utc)
+        day = checked_in_at.astimezone(local_tz).date()
+        if day in daily_checkins:
+            daily_checkins[day] += 1
+
+    sales = [
+        {
+            "day": row["day"],
+            "paid_orders": row["paid_orders"],
+            "tickets_sold": row["tickets_sold"],
+            "revenue_by_currency": [
+                {"currency": currency, "amount_minor": amount}
+                for currency, amount in sorted(row["revenue"].items())
+            ],
+        }
+        for _, row in sorted(daily_sales.items())
+    ]
+    checkins = [
+        {"day": day, "checkins": count}
+        for day, count in sorted(daily_checkins.items())
+    ]
+
+    return AdminAnalyticsRead(
+        days=days,
+        starts_on=starts_on,
+        ends_on=ends_on,
+        sales_by_day=sales,
+        checkins_by_day=checkins,
+    )

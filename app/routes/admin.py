@@ -17,6 +17,7 @@ from app.routes.responses import (
 )
 from app.schemas.admin import (
     AdminActivityRead,
+    AdminAnalyticsRead,
     AdminUserUpdate,
     EventArtworkRead,
     EventArtworkUpdate,
@@ -394,3 +395,22 @@ def delete_event_artwork(event_id: int, admin: AdminUser, db: DbSession) -> Even
 )
 def admin_insights_endpoint(db: DbSession):
     return insights_service.admin_insights(db)
+
+
+
+@router.get(
+    "/analytics",
+    response_model=AdminAnalyticsRead,
+    summary="Daily ticket-sales and check-in analytics",
+    description=(
+        "Admin only. Returns a complete daily series for the requested number "
+        "of days. Paid revenue is grouped by currency and never mixed across "
+        "currencies. All calendar days use the Africa/Lagos timezone."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def platform_analytics(
+    db: DbSession,
+    days: Annotated[int, Query(ge=7, le=365)] = 30,
+):
+    return admin_service.get_admin_analytics(db, days=days)

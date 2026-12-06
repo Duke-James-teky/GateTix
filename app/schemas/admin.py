@@ -1,5 +1,5 @@
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -106,3 +106,29 @@ class EventArtworkRead(BaseModel):
     verification_status: str = "verified"
     last_verified_at: datetime | None = None
 
+
+
+class AdminDailySales(BaseModel):
+    """Daily paid ticket activity, with revenue kept separate by currency."""
+
+    day: date
+    paid_orders: int = 0
+    tickets_sold: int = 0
+    revenue_by_currency: list[dict] = Field(default_factory=list)
+
+
+class AdminDailyCheckins(BaseModel):
+    """Daily successful ticket check-ins."""
+
+    day: date
+    checkins: int = 0
+
+
+class AdminAnalyticsRead(BaseModel):
+    """Date-bounded platform activity for the admin analytics dashboard."""
+
+    days: int
+    starts_on: date
+    ends_on: date
+    sales_by_day: list[AdminDailySales] = Field(default_factory=list)
+    checkins_by_day: list[AdminDailyCheckins] = Field(default_factory=list)
