@@ -480,8 +480,9 @@ def test_user_can_list_only_their_accepted_crew_assignments(
     accepted = add_invitation(
         db, event, organiser, crew_member, role="checkin", status="accepted"
     )
+    other_event = make_event(organiser)
     add_invitation(
-        db, event, organiser, crew_member, role="finance", status="pending"
+        db, other_event, organiser, crew_member, role="finance", status="pending"
     )
     add_invitation(
         db, event, organiser, another_member, role="manager", status="accepted"
