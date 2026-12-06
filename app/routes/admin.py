@@ -422,6 +422,7 @@ def admin_insights_endpoint(db: DbSession):
         "of days. Paid revenue is grouped by currency and never mixed across "
         "currencies. All calendar days use the Africa/Lagos timezone."
     ),
+    dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
 def platform_analytics(
@@ -437,6 +438,7 @@ def platform_analytics(
     response_model=Page[AdminCommunityRead],
     summary="List communities and event series",
     description="Admin only. Lists community and recurring-series records with owner and active-member counts.",
+    dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
 def list_communities(
@@ -470,6 +472,7 @@ def set_community_visibility(
     response_model=Page[AdminCheckinDeviceRead],
     summary="List check-in devices across the platform",
     description="Admin only. Device keys and hashes are never returned.",
+    dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
 def list_checkin_devices(
@@ -501,6 +504,7 @@ def update_checkin_device(
     response_model=Page[AdminSessionRead],
     summary="List active user sessions",
     description="Admin only. Lists active sessions without exposing refresh tokens or hashes.",
+    dependencies=[Depends(require_admin)],
     responses={**UNAUTHORIZED, **FORBIDDEN},
 )
 def list_active_sessions(db: DbSession, page_params: PageQuery):
