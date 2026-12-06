@@ -108,7 +108,11 @@ def require_roles(*allowed_roles: UserRole) -> Callable[..., User]:
 
 
 require_attendee = require_roles(UserRole.ATTENDEE)
-require_buyer = require_roles(UserRole.ATTENDEE, UserRole.ORGANISER)
+require_buyer = require_roles(
+    UserRole.ATTENDEE,
+    UserRole.ORGANISER,
+    UserRole.ADMIN,
+)
 require_organiser = require_roles(UserRole.ORGANISER)
 require_admin = require_roles(UserRole.ADMIN)
 
