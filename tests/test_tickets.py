@@ -60,12 +60,17 @@ def test_my_orders_are_paginated_newest_first(
     assert len(second_page["items"]) == 1
 
 
-def test_order_and_ticket_lists_need_a_buyer_login(client, auth, make_user):
+def test_order_and_ticket_lists_allow_admin_read_only_access(
+    client, auth, make_user
+):
     admin = make_user(UserRole.ADMIN)
 
     for path in ("orders", "tickets"):
         assert client.get(f"{API}/{path}").status_code == 401
-        assert client.get(f"{API}/{path}", headers=auth(admin)).status_code == 403
+
+        response = client.get(f"{API}/{path}", headers=auth(admin))
+        assert response.status_code == 200
+        assert "items" in response.json()
 
 
 def test_lists_reject_a_page_size_above_the_maximum(client, auth, make_user):
