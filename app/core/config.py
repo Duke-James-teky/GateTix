@@ -107,6 +107,7 @@ class Settings(BaseSettings):
         env_file=".env",
         extra="ignore",
         case_sensitive=False,
+        validate_default=True,
     )
 
     @field_validator("environment")
