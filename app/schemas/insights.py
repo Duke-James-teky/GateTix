@@ -24,6 +24,9 @@ class EventInsightTotals(BaseModel):
     published_events: int
     draft_events: int
     paid_orders: int
+    paid_tickets_sold: int = 0
+    free_registration_orders: int = 0
+    free_registrations: int = 0
     tickets_sold: int
     tickets_checked_in: int
     reserved_tickets: int
@@ -38,6 +41,8 @@ class EventActivity(BaseModel):
     status: str
     currency: str
     tickets_sold: int
+    paid_tickets_sold: int = 0
+    free_registrations: int = 0
     tickets_checked_in: int
     paid_orders: int
     refunded_orders: int
@@ -83,6 +88,9 @@ class AdminInsightTotals(BaseModel):
     communities: int
     community_members: int
     paid_orders: int
+    free_registration_orders: int = 0
+    paid_tickets_sold: int = 0
+    free_registrations: int = 0
     refunded_orders: int
     tickets_sold: int
     tickets_checked_in: int
