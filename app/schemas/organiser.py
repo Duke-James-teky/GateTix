@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -50,14 +51,14 @@ class OrganiserApplicationCreate(BaseModel):
     @field_validator("contact_email")
     @classmethod
     def validate_contact_email(cls, value: str) -> str:
-        if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value):
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             raise ValueError("Enter a valid contact email address")
         return value.lower()
 
     @field_validator("contact_phone")
     @classmethod
     def validate_contact_phone(cls, value: str) -> str:
-        digits = re.sub(r"\\D", "", value)
+        digits = re.sub(r"\D", "", value)
         if len(digits) < 7:
             raise ValueError("Enter a valid contact phone number")
         return value
@@ -88,3 +89,4 @@ class OrganiserApplicationRead(BaseModel):
     application_details: dict = Field(default_factory=dict)
     status: ApplicationStatus
     reviewed_by: int | None = None
+    created_at: datetime | None = None
