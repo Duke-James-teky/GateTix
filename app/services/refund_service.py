@@ -365,7 +365,9 @@ def _apply_refund(
 
     db.commit()
 
-    _promote_waitlist(db, order.tier_id)
+    # A cancelled event must never generate fresh waitlist offers.
+    if event is not None and event.status != EventStatus.CANCELLED:
+        _promote_waitlist(db, order.tier_id)
 
     return _reload_refund(db, refund.id)
 
@@ -771,9 +773,7 @@ def cancel_event(db: Session, event: Event) -> Event:
     for refund_id in refund_ids:
         _execute_provider_refund(db, refund_id)
 
-    for tier_id in tiers:
-        _promote_waitlist(db, tier_id)
-
+    # Event cancellation closes sales permanently; do not promote waitlisted buyers.
     return event
 
 
