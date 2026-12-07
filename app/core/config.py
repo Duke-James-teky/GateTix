@@ -46,10 +46,7 @@ class Settings(BaseSettings):
     # The deployed Cloudflare Pages origin is allowed by default, because the
     # deployed frontend is what the API serves in production. See cors_origins
     # for the full, de-duplicated list.
-    cors_allowed_origins: str = (
-        "http://localhost:5173,http://127.0.0.1:5173,"
-        "https://gatetix-frontend.pages.dev"
-    )
+    cors_allowed_origins: str = "https://gatetix-frontend.pages.dev"
 
     # Email configuration
     mail_username: str | None = None
@@ -120,6 +117,24 @@ class Settings(BaseSettings):
         if normalized not in {"development", "test", "production"}:
             raise ValueError(
                 "ENVIRONMENT must be development, test, or production."
+            )
+        return normalized
+
+    @field_validator("frontend_base_url")
+    @classmethod
+    def validate_frontend_base_url(cls, value: str, info: ValidationInfo) -> str:
+        """Require HTTPS and a non-local frontend host in production."""
+        normalized = value.strip().rstrip("/")
+        parsed = urlparse(normalized)
+        if not parsed.scheme or not parsed.hostname:
+            raise ValueError("FRONTEND_BASE_URL must be a valid absolute URL.")
+
+        environment = str(info.data.get("environment", "production"))
+        host = parsed.hostname.lower()
+        is_local = host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
+        if environment == "production" and (parsed.scheme.lower() != "https" or is_local):
+            raise ValueError(
+                "Production FRONTEND_BASE_URL must use HTTPS and must not point to localhost."
             )
         return normalized
 
@@ -250,6 +265,10 @@ class Settings(BaseSettings):
             if not value:
                 return
             origin = value.strip().rstrip("/")
+            host = (urlparse(origin).hostname or "").lower()
+            is_local = host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
+            if self.environment.strip().lower() == "production" and is_local:
+                return
             if origin and origin not in origins:
                 origins.append(origin)
 
