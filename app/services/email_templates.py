@@ -89,6 +89,28 @@ def reservation_confirmed(
     )
 
 
+def registration_confirmed(
+    name: str,
+    event_title: str,
+    quantity: int,
+    codes: list[str],
+    tickets_url: str,
+) -> tuple[str, str]:
+    """Confirm a free registration and deliver the codes shown on its QR passes."""
+    ticket_lines = "\n".join(f"  - {code}" for code in codes)
+    return (
+        f"Your registration for {event_title} is confirmed",
+        f"Hello {name},\n\n"
+        f"Your free registration for {event_title} is confirmed. "
+        f"We have prepared {quantity} digital admission pass(es) for you.\n\n"
+        "Your manual admission code(s):\n"
+        f"{ticket_lines}\n\n"
+        "Each code belongs to one ticket and matches the QR code on that pass. "
+        "Each ticket can only be used once.\n\n"
+        f"View your digital passes: {tickets_url}" + SIGNATURE,
+    )
+
+
 def payment_confirmed(
     name: str,
     event_title: str,
