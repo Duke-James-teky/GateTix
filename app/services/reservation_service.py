@@ -18,6 +18,7 @@ from app.models.enums import ApplicationStatus
 from app.models.user import User
 from app.schemas.order import OrderCreate
 from app.services import email_templates, notification_service
+from app.services.fee_service import calculate_checkout_fees
 from app.services.ticket_service import issue_tickets
 
 settings = get_settings()
@@ -288,6 +289,8 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
         raise ConflictError(f"Only {_tickets(available)} left")
 
     is_free = tier.price_minor == 0
+    subtotal_minor = tier.price_minor * data.quantity
+    checkout_fees = calculate_checkout_fees(subtotal_minor)
 
     if is_free:
         # Free tiers skip payment and issue tickets immediately.
@@ -300,6 +303,9 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
             quantity=data.quantity,
             registration_answers=registration_answers,
             total_minor=0,
+            service_fee_minor=0,
+            processing_fee_minor=0,
+            buyer_total_minor=0,
             currency=event.currency,
             status=OrderStatus.PAID,
         )
@@ -313,7 +319,10 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
             event_id=event.id,
             quantity=data.quantity,
             registration_answers=registration_answers,
-            total_minor=tier.price_minor * data.quantity,
+            total_minor=subtotal_minor,
+            service_fee_minor=checkout_fees.service_fee_minor,
+            processing_fee_minor=checkout_fees.processing_fee_minor,
+            buyer_total_minor=checkout_fees.buyer_total_minor,
             currency=event.currency,
             status=OrderStatus.PENDING,
             expires_at=now + timedelta(
