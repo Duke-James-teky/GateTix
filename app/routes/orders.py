@@ -7,6 +7,7 @@ from app.core.dependencies import (
     OwnOrder,
 )
 from app.core.exceptions import NotFoundError
+from app.core.rate_limit import payment_limit, refund_limit, reservation_limit
 from app.routes.responses import (
     BAD_REQUEST,
     CONFLICT,
@@ -38,6 +39,7 @@ router = APIRouter(prefix="/orders", tags=["Orders"])
     response_model=OrderWithTickets,
     status_code=status.HTTP_201_CREATED,
     summary="Reserve tickets",
+    dependencies=[reservation_limit],
     description=(
         "Attendees and organisers. Holds the tickets for 10 minutes while you "
         "pay. You can hold only one pending reservation per event. "
@@ -81,6 +83,7 @@ def get_order(order: OwnOrder, db: DbSession):
     "/{order_id}/payment",
     response_model=PaymentInitializeRead,
     summary="Start a Paystack payment (TEST MODE)",
+    dependencies=[payment_limit],
     description=(
         "Order's owner only. Creates (or reuses) a Paystack test checkout for "
         "the order and returns the hosted checkout URL. The amount always "
@@ -116,6 +119,7 @@ def get_payment(order: OwnOrder, db: DbSession):
     "/{order_id}/verify-payment",
     response_model=OrderWithTickets,
     summary="Verify a Paystack payment and get the tickets",
+    dependencies=[payment_limit],
     description=(
         "Order's owner only. The reference is verified directly with Paystack: "
         "status, amount, currency and reference must all match the order "
@@ -135,6 +139,7 @@ def verify_payment(
     "/{order_id}/pay",
     response_model=OrderWithTickets,
     summary="Pay for a reservation (simulated, development only)",
+    dependencies=[payment_limit],
     description=(
         "Order's owner only. Available only when `PAYMENT_MODE=simulated`. "
         "It pretends the payment succeeded, turns the reservation into a paid "
@@ -153,6 +158,7 @@ def pay(order: OwnOrder, db: DbSession):
     "/{order_id}/refund",
     response_model=OrderRead,
     summary="Refund a paid order",
+    dependencies=[refund_limit],
     description=(
         "Order's owner only. Allowed until 48 hours before the event starts. "
         "The tickets are voided and the seats go back on sale. Only paid "
