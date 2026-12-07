@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import exists, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
@@ -35,21 +35,37 @@ def check_in_ticket(db: Session, event: Event, code: str) -> Ticket:
     if not opens_at <= now <= closes_at:
         raise BadRequestError("Check-in is only open on the day of the event")
 
-    # Challenge 3: one statement checks and changes the ticket together. Only a ticket
-    # that is still 'valid' can match, so two scanners can never both succeed.
-    open_refund = exists(
-        select(RefundRequest.id).where(
-            RefundRequest.order_id == Ticket.order_id,
+    # Serialize against refund creation/finalisation by locking the same
+    # order row first. Refund services lock tier -> order; check-in only locks
+    # order, so a refund and gate scan cannot both pass their checks in parallel.
+    order_id = db.scalar(
+        select(Order.id)
+        .join(Ticket, Ticket.order_id == Order.id)
+        .where(Ticket.code == code, Order.event_id == event.id)
+        .with_for_update(of=Order)
+    )
+    if order_id is None:
+        raise NotFoundError("Ticket not found for this event")
+
+    refund_pending = db.scalar(
+        select(RefundRequest.id)
+        .where(
+            RefundRequest.order_id == order_id,
             RefundRequest.status.in_(("pending", "approved", "processing")),
         )
+        .limit(1)
     )
+    if refund_pending is not None:
+        raise ConflictError("This ticket has a refund in progress and cannot be checked in")
+
+    # One conditional UPDATE still makes duplicate scans atomic after the
+    # order-level serialisation against refunds.
     ticket_id = db.scalar(
         update(Ticket)
         .where(
             Ticket.code == code,
+            Ticket.order_id == order_id,
             Ticket.status == TicketStatus.VALID,
-            Ticket.order_id.in_(select(Order.id).where(Order.event_id == event.id)),
-            ~open_refund,
         )
         .values(status=TicketStatus.USED, checked_in_at=now)
         .returning(Ticket.id)
@@ -57,24 +73,13 @@ def check_in_ticket(db: Session, event: Event, code: str) -> Ticket:
     )
 
     if ticket_id is None:
-        # Nothing was changed. Work out why, so the gate staff get a clear answer.
+        # The code may have belonged to a ticket already scanned in another
+        # transaction. Query by code for the precise current status.
         existing = db.scalar(
-            select(Ticket)
-            .join(Order, Ticket.order_id == Order.id)
-            .where(Ticket.code == code, Order.event_id == event.id)
+            select(Ticket).where(Ticket.code == code, Ticket.order_id == order_id)
         )
-        if existing is None:
-            raise NotFoundError("Ticket not found for this event")
-        if existing.status == TicketStatus.USED:
+        if existing is not None and existing.status == TicketStatus.USED:
             raise ConflictError("This ticket has already been used")
-        refund_pending = db.scalar(
-            select(RefundRequest.id).where(
-                RefundRequest.order_id == existing.order_id,
-                RefundRequest.status.in_(("pending", "approved", "processing")),
-            ).limit(1)
-        )
-        if refund_pending is not None:
-            raise ConflictError("This ticket has a refund in progress and cannot be checked in")
         raise ConflictError("This ticket is no longer valid")
 
     db.commit()
