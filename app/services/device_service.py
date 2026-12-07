@@ -242,16 +242,16 @@ def sync_offline_scans(
                 result = "conflict"
             else:
                 claimed = db.scalar(
-                update(Ticket)
-                .where(
-                    Ticket.id == ticket.id,
-                    Ticket.status == TicketStatus.VALID,
-                )
-                .values(
-                    status=TicketStatus.USED,
-                    checked_in_at=item.scanned_at,
-                )
-                .returning(Ticket.id)
+                    update(Ticket)
+                    .where(
+                        Ticket.id == ticket.id,
+                        Ticket.status == TicketStatus.VALID,
+                    )
+                    .values(
+                        status=TicketStatus.USED,
+                        checked_in_at=item.scanned_at,
+                    )
+                    .returning(Ticket.id)
                     .execution_options(synchronize_session=False)
                 )
 
