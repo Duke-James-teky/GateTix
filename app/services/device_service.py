@@ -206,6 +206,9 @@ def sync_offline_scans(
             summary["already_synced"] += 1
             continue
 
+        # Lock the order row shared with the refund service. This prevents
+        # an offline scan from racing a refund request between eligibility
+        # checks and the atomic ticket update.
         ticket = db.scalar(
             select(Ticket)
             .join(Order, Ticket.order_id == Order.id)
@@ -213,6 +216,7 @@ def sync_offline_scans(
                 Ticket.code == item.code,
                 Order.event_id == event.id,
             )
+            .with_for_update(of=Order)
         )
 
         result = "invalid"
