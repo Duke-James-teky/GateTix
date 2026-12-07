@@ -361,3 +361,56 @@ def test_currency_can_change_after_reservation_expires(
 
     db.refresh(order)
     assert order.status == OrderStatus.EXPIRED
+
+
+def test_event_create_persists_event_type_and_registration_form(
+    client, make_user, auth
+):
+    organiser = make_user(UserRole.ORGANISER)
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(
+            short_description="A practical community workshop",
+            event_type="workshops_training",
+            subcategory="Digital skills",
+            contact_name="Event Support",
+            contact_email="support@example.com",
+            contact_phone="+2348012345678",
+            highlights=["Hands-on learning", "Networking"],
+            instructions="Bring a valid ID.",
+            registration_fields=[
+                {
+                    "id": "institution",
+                    "label": "Institution",
+                    "type": "short_text",
+                    "required": True,
+                    "options": [],
+                }
+            ],
+        ),
+        headers=auth(organiser),
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["event_type"] == "workshops_training"
+    assert body["short_description"] == "A practical community workshop"
+    assert body["contact_email"] == "support@example.com"
+    assert body["highlights"] == ["Hands-on learning", "Networking"]
+    assert body["registration_fields"][0]["id"] == "institution"
+
+
+def test_event_create_rejects_duplicate_registration_field_ids(
+    client, make_user, auth
+):
+    organiser = make_user(UserRole.ORGANISER)
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(
+            registration_fields=[
+                {"id": "email_address", "label": "Email address", "type": "email", "required": True},
+                {"id": "email_address", "label": "Alternate email", "type": "email", "required": False},
+            ],
+        ),
+        headers=auth(organiser),
+    )
+    assert response.status_code == 422
