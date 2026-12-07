@@ -23,6 +23,7 @@ def test_bonny_2026_curated_dates_and_official_artwork_are_explicit():
     assert shiloh["end"] == "2026-12-13T23:59:00+01:00"
     assert shiloh["time_tbc"] is True
     assert shiloh["official"] is False
+    assert shiloh["verified"] is False
 
     victor = events["victor-ikpeba-5-a-side-2026"]
     assert victor["start"] == "2026-12-10T00:00:00+01:00"
