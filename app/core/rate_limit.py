@@ -83,6 +83,7 @@ def rate_limit(name: str, limit: int, window_seconds: int) -> Callable[..., None
 auth_login_limit = rate_limit("auth-login", limit=10, window_seconds=60)
 auth_register_limit = rate_limit("auth-register", limit=10, window_seconds=60)
 auth_email_limit = rate_limit("auth-email", limit=5, window_seconds=60)
+admin_email_test_limit = rate_limit("admin-email-test", limit=3, window_seconds=600)
 reservation_limit = rate_limit("reservations", limit=20, window_seconds=60)
 payment_limit = rate_limit("payments", limit=20, window_seconds=60)
 subscription_limit = rate_limit("subscriptions", limit=10, window_seconds=60)
