@@ -224,3 +224,71 @@ def test_stats_count_events_and_only_paid_orders(
             "NGN": 1000000,
         },
     }
+
+
+
+def test_email_delivery_status_requires_an_admin(client, auth, make_user):
+    attendee = make_user(UserRole.ATTENDEE)
+    admin = make_user(UserRole.ADMIN)
+
+    assert client.get(f"{API}/admin/email/status").status_code == 401
+    assert client.get(
+        f"{API}/admin/email/status", headers=auth(attendee)
+    ).status_code == 403
+
+    response = client.get(
+        f"{API}/admin/email/status", headers=auth(admin)
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["provider"] in {"brevo", "smtp", "unconfigured"}
+    assert isinstance(body["configured"], bool)
+    assert "brevo_api_key" in body["brevo"]
+    assert "smtp_password_present" in body["smtp"]
+    assert "secret" not in str(body).lower()
+
+
+def test_admin_email_test_sends_only_to_the_signed_in_admin(
+    client, auth, make_user, monkeypatch
+):
+    from app.services import email_service
+
+    admin = make_user(UserRole.ADMIN)
+    sent = []
+
+    def fake_send_email(**kwargs):
+        sent.append(kwargs)
+
+    monkeypatch.setattr(email_service, "send_email", fake_send_email)
+
+    response = client.post(
+        f"{API}/admin/email/test", headers=auth(admin)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["accepted"] is True
+    assert len(sent) == 1
+    assert sent[0]["recipient"] == admin.email
+
+
+def test_admin_email_test_returns_provider_failure_safely(
+    client, auth, make_user, monkeypatch
+):
+    from app.services import email_service
+
+    admin = make_user(UserRole.ADMIN)
+
+    def reject_send(**kwargs):
+        raise email_service.EmailDeliveryError()
+
+    monkeypatch.setattr(email_service, "send_email", reject_send)
+
+    response = client.post(
+        f"{API}/admin/email/test", headers=auth(admin)
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Email delivery is temporarily unavailable. Please try again later."
+    )
