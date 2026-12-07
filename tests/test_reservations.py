@@ -278,3 +278,63 @@ def test_custom_registration_requires_one_response_per_ticket(
         },
     )
     assert response.status_code == 400
+
+
+
+def test_organiser_can_send_an_event_announcement_to_confirmed_registrants(
+    client, db, auth, make_user, make_event, make_tier, organiser
+):
+    buyer = make_user()
+    event = make_event(organiser)
+    tier = make_tier(event, price_minor=0, quantity=5)
+
+    order = client.post(
+        f"{API}/orders",
+        json={"tier_id": tier.id, "quantity": 2},
+        headers=auth(buyer),
+    )
+    assert order.status_code == 201
+
+    sent = client.post(
+        f"{API}/events/{event.id}/announcements",
+        json={
+            "title": "Venue update",
+            "body": "Please use the east entrance for registration.",
+        },
+        headers=auth(organiser),
+    )
+    assert sent.status_code == 201
+    assert sent.json()["recipient_count"] == 1
+
+    history = client.get(
+        f"{API}/events/{event.id}/announcements",
+        headers=auth(organiser),
+    )
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+    assert history.json()[0]["title"] == "Venue update"
+
+    buyer_notifications = client.get(
+        f"{API}/notifications",
+        headers=auth(buyer),
+    )
+    assert buyer_notifications.status_code == 200
+    assert any(
+        item["notification_type"] == "event.announcement"
+        for item in buyer_notifications.json()["items"]
+    )
+
+
+def test_other_organiser_cannot_announce_to_an_event(
+    client, auth, make_user, make_event, organiser
+):
+    other_organiser = make_user(role=UserRole.ORGANISER)
+    event = make_event(organiser)
+
+    response = client.post(
+        f"{API}/events/{event.id}/announcements",
+        json={"title": "Not allowed", "body": "This is not my event."},
+        headers=auth(other_organiser),
+    )
+
+    assert response.status_code == 404

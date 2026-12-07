@@ -268,6 +268,28 @@ class EventDetail(EventRead):
     tiers: list[TierRead] = Field(default_factory=list)
 
 
+class EventAnnouncementCreate(BaseModel):
+    """An event-specific update for confirmed registrants."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str = Field(min_length=3, max_length=160)
+    body: str = Field(min_length=3, max_length=5000)
+
+
+class EventAnnouncementRead(BaseModel):
+    """A saved organiser announcement and in-app delivery count."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    title: str
+    body: str
+    recipient_count: int
+    created_at: AwareDatetime
+
+
 class EventReport(BaseModel):
     event_id: int
     currency: str

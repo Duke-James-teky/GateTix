@@ -15,6 +15,8 @@ from app.routes.responses import (
 )
 from app.models.enums import EventStatus
 from app.schemas.event import (
+    EventAnnouncementCreate,
+    EventAnnouncementRead,
     EventCreate,
     EventDetail,
     EventOrderRead,
@@ -207,6 +209,35 @@ def unpublish_event(event: OwnedEvent, db: DbSession):
 )
 def cancel_event(event: OwnedEvent, db: DbSession):
     return refund_service.cancel_event(db, event)
+
+
+@router.get(
+    "/{event_id}/announcements",
+    response_model=list[EventAnnouncementRead],
+    summary="List an event's organiser announcements",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def list_event_announcements(event: OwnedEvent, db: DbSession):
+    return event_service.list_event_announcements(db, event.id)
+
+
+@router.post(
+    "/{event_id}/announcements",
+    response_model=EventAnnouncementRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Send an in-app announcement to confirmed event registrants",
+    description=(
+        "Owning organiser only. Sends an in-app notification to each unique "
+        "account with a confirmed order. Does not send a bulk email."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **BAD_REQUEST},
+)
+def send_event_announcement(
+    data: EventAnnouncementCreate, event: OwnedEvent, db: DbSession
+):
+    return event_service.send_event_announcement(
+        db, event, data.title, data.body
+    )
 
 
 @router.put(

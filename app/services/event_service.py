@@ -12,7 +12,7 @@ from app.core.exceptions import (
 )
 from app.models.enums import EventStatus, OrderStatus
 from app.models.event import Event
-from app.models.growth import OrganiserFollow
+from app.models.growth import EventAnnouncement, OrganiserFollow
 from app.models.order import Order
 from app.models.ticket import Ticket
 from app.models.ticket_tier import TicketTier
@@ -157,6 +157,66 @@ def update_event(db: Session, event: Event, data: EventUpdate) -> Event:
     db.refresh(locked_event)
 
     return locked_event
+
+
+def list_event_announcements(
+    db: Session, event_id: int
+) -> list[EventAnnouncement]:
+    """List messages previously sent to an event's confirmed registrants."""
+    return list(
+        db.scalars(
+            select(EventAnnouncement)
+            .where(EventAnnouncement.event_id == event_id)
+            .order_by(EventAnnouncement.id.desc())
+        ).all()
+    )
+
+
+def send_event_announcement(
+    db: Session,
+    event: Event,
+    title: str,
+    body: str,
+) -> EventAnnouncement:
+    """Save an update and notify each unique account with a confirmed order."""
+    attendee_ids = list(
+        db.scalars(
+            select(Order.attendee_id)
+            .where(
+                Order.event_id == event.id,
+                Order.status == OrderStatus.PAID,
+            )
+            .distinct()
+            .order_by(Order.attendee_id)
+        ).all()
+    )
+
+    announcement = EventAnnouncement(
+        event_id=event.id,
+        organiser_id=event.organiser_id,
+        title=title,
+        body=body,
+        recipient_count=0,
+    )
+    db.add(announcement)
+    db.flush()
+
+    delivered = 0
+    for start in range(0, len(attendee_ids), 200):
+        delivered += notification_service.notify_many(
+            db,
+            attendee_ids[start:start + 200],
+            notification_type="event.announcement",
+            title=f"{event.title}: {title}",
+            body=body,
+            resource_type="event",
+            resource_id=event.id,
+        )
+
+    announcement.recipient_count = delivered
+    db.commit()
+    db.refresh(announcement)
+    return announcement
 
 
 def publish_event(db: Session, event: Event) -> Event:
