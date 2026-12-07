@@ -12,6 +12,7 @@ def make_settings(**overrides):
         "database_url": DATABASE_URL,
         "secret_key": "development-key",
         "environment": "development",
+        "payment_mode": "test",
         "_env_file": None,
     }
     values.update(overrides)
