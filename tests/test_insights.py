@@ -79,6 +79,7 @@ def test_free_registrations_are_not_counted_as_paid_sales(
     assert organiser_totals["free_registration_orders"] == 1
     assert organiser_totals["free_registrations"] == 2
     assert organiser_totals["tickets_sold"] == 2
+    assert organiser_totals["revenue_by_currency"] == []
     assert organiser_body["by_event"][0]["free_registrations"] == 2
 
     admin_body = client.get(f"{API}/insights/admin", headers=auth(admin)).json()
@@ -88,6 +89,7 @@ def test_free_registrations_are_not_counted_as_paid_sales(
     assert admin_totals["free_registration_orders"] == 1
     assert admin_totals["free_registrations"] == 2
     assert admin_totals["tickets_sold"] == 2
+    assert admin_totals["revenue_by_currency"] == []
 
 
 def test_revenue_is_never_added_across_currencies(
