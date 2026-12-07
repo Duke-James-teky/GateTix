@@ -108,7 +108,7 @@ CATALOGUE = [
         "source": "Living Faith Church, 39 Cable Road",
         "url": "https://stayhappening.com/e/shiloh-2026-E2IT02D4JBE",
         "source_url": "https://faithtabernacle.org.ng",
-        "verified": True,
+        "verified": False,
         "verified_at": "2026-12-07T06:00:00+00:00",
         "time_tbc": True,
         "poster": "https://www.cmcvellorealumni.org/jb-content/uploads/2026/09/Shiloh-2026-flyer.jpeg",
