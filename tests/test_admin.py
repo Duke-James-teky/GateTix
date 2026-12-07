@@ -6,9 +6,33 @@ from app.models.enums import EventStatus, UserRole
 API = "/api/v1"
 
 
+APPLICATION_DETAILS = {
+    "organisation_type": "event_company",
+    "registration_status": "registered",
+    "contact_name": "Ada Okoro",
+    "contact_role": "Operations Lead",
+    "contact_email": "ada@example.com",
+    "contact_phone": "+234 801 234 5678",
+    "city": "Bonny Island",
+    "state": "Rivers",
+    "website": "https://example.com",
+    "instagram_url": "https://instagram.com/example",
+    "facebook_url": "",
+    "linkedin_url": "",
+    "event_categories": ["music", "community"],
+    "event_frequency": "3_5",
+    "expected_audience": "100_500",
+    "past_events": "We have organised three community events.",
+    "about_events": "We organise live events and community programmes for Bonny residents.",
+    "accepted_terms": True,
+}
+
+
 def apply(client, headers):
     return client.post(
-        f"{API}/organisers/apply", json={"organisation_name": "Test Events"}, headers=headers
+        f"{API}/organisers/apply",
+        json={"organisation_name": "Test Events", **APPLICATION_DETAILS},
+        headers=headers,
     )
 
 

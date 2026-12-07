@@ -29,6 +29,7 @@ def apply_to_become_organiser(
     application = OrganiserApplication(
         user_id=user.id,
         organisation_name=data.organisation_name,
+        application_details=data.model_dump(exclude={"organisation_name"}, mode="json"),
     )
     db.add(application)
     try:
