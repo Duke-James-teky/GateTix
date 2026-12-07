@@ -52,14 +52,14 @@ def require_local_demo_confirmation() -> None:
     database_url = urlparse(settings.database_url)
     database_host = (database_url.hostname or "").lower()
     local_hosts = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
-    is_local_sqlite = database_url.scheme.startswith("sqlite") and not database_url.netloc
-    if not is_local_sqlite and database_host not in local_hosts:
+    if database_host not in local_hosts:
         raise SystemExit(
-            "Refusing to seed demo data: the configured database is not a local "
-            "development database. Use localhost/127.0.0.1 or a local SQLite file."
+            "Refusing to seed demo data: use a local PostgreSQL database on "
+            "localhost, 127.0.0.1 or host.docker.internal. Remote databases "
+            "and unsupported local database engines are not accepted."
         )
 
-    print(f"Target local database: {database_host or database_url.path}")
+    print(f"Target local PostgreSQL host: {database_host}")
     if input("Type SEED LOCAL DEMO DATA to continue: ").strip() != "SEED LOCAL DEMO DATA":
         raise SystemExit("Demo seed cancelled.")
 
