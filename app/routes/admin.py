@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from app.core.config import get_settings
 from app.core.dependencies import AdminUser, DbSession, require_admin
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.core.rate_limit import upload_limit
+from app.core.rate_limit import admin_email_test_limit, upload_limit
 from app.models.event import Event
 from app.models.enums import ApplicationStatus, EventStatus, OrderStatus, UserRole
 from app.routes.responses import (
@@ -38,7 +38,7 @@ from app.schemas.organiser import OrganiserApplicationRead
 from app.schemas.pagination import Page
 from app.schemas.payments import RefundDecision, RefundRequestRead
 from app.schemas.user import UserRead
-from app.services import admin_service, insights_service, organiser_service
+from app.services import admin_service, email_service, insights_service, organiser_service
 from app.services import refund_service
 from app.utils.pagination import PageQuery
 
@@ -524,3 +524,51 @@ def revoke_user_sessions(
     db: DbSession,
 ):
     return admin_service.revoke_user_sessions(db, user_id, admin)
+
+
+@router.get(
+    "/email/status",
+    summary="Inspect transactional email delivery configuration",
+    description=(
+        "Admin only. Reports whether the configured email provider is ready. "
+        "Secret values and full credentials are never returned."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN},
+)
+def email_delivery_status(admin: AdminUser):
+    return email_service.email_delivery_status()
+
+
+@router.post(
+    "/email/test",
+    summary="Send a test email to the signed-in administrator",
+    description=(
+        "Admin only. Sends a single diagnostic message to the authenticated "
+        "administrator's own account email. The endpoint does not accept an "
+        "arbitrary recipient address."
+    ),
+    dependencies=[admin_email_test_limit],
+    responses={**UNAUTHORIZED, **FORBIDDEN, 503: {"description": "Email provider rejected or could not accept the test message"}},
+)
+def send_admin_email_test(admin: AdminUser):
+    email_service.send_email(
+        recipient=admin.email,
+        subject="GateTix email delivery test",
+        body=(
+            f"Hello {admin.name},\n\n"
+            "This is a diagnostic email sent from the GateTix administration "
+            "control centre. Your configured email provider accepted the "
+            "message for delivery.\n\n"
+            "GateTix Team"
+        ),
+        cta_label="Open GateTix",
+        cta_url=get_settings().frontend_base_url.rstrip("/") + "/admin",
+        eyebrow="Email delivery test",
+        headline="Your email provider is responding.",
+    )
+    status = email_service.email_delivery_status()
+    return {
+        "accepted": True,
+        "provider": status["provider"],
+        "message": "The email provider accepted the test message for delivery.",
+    }
