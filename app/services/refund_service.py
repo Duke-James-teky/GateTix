@@ -701,20 +701,41 @@ def cancel_event(db: Session, event: Event) -> Event:
             tier.reserved = max(0, tier.reserved - order.quantity)
             continue
 
-        _refund_paid_order(db, order, tier)
-
-        if _open_refund_exists(db, order.id):
-            continue
-
+        # Do not mark paid orders refunded or release sold inventory until a
+        # provider confirms the money was returned. The cancelled event itself
+        # blocks check-in immediately; the refund row blocks any duplicate
+        # check-in/retry while Paystack is processing the refund.
         payment = find_successful_payment(db, order.id)
-        has_provider_payment = payment is not None and payment.provider == PAYSTACK
+        existing_refund = db.scalar(
+            select(RefundRequest)
+            .where(
+                RefundRequest.order_id == order.id,
+                RefundRequest.status.in_(OPEN_REFUND_STATUSES),
+            )
+            .order_by(RefundRequest.id.desc())
+            .with_for_update()
+        )
+
+        if existing_refund is not None:
+            refund = existing_refund
+            refund.reason = "Event cancelled by the organiser"
+            if refund.payment_id is None and payment is not None:
+                refund.payment_id = payment.id
+            # A previously pending or approved request has not necessarily
+            # reached the provider yet. Event cancellation makes it urgent,
+            # so submit it once. An already-processing request is left alone
+            # to avoid issuing a duplicate provider refund.
+            if refund.status in {"pending", "approved"}:
+                refund.status = "processing"
+                refund_ids.append(refund.id)
+            continue
 
         refund = _create_refund_row(
             db,
             order,
             requested_by=event.organiser_id,
             reason="Event cancelled by the organiser",
-            status="processing" if has_provider_payment else "successful",
+            status="processing",
             payment=payment,
         )
         refund_ids.append(refund.id)
@@ -763,28 +784,39 @@ def _execute_provider_refund(db: Session, refund_id: int) -> None:
     try:
         refund, status = _provider_refund(db, refund)
     except AppError:
+        # A timeout may occur after the provider accepted the refund. Keep it
+        # open for webhook/manual reconciliation; never claim it failed or
+        # issue another refund automatically.
         locked = _lock_refund(db, refund_id)
 
         if locked is not None:
-            locked.status = "failed"
-            locked.provider_status = "provider_error"
-            locked.processed_at = _now()
+            locked.status = "processing"
+            locked.provider_status = "submission_status_unknown"
             db.commit()
 
         return
 
-    locked = _lock_refund(db, refund.id)
+    if status == "successful":
+        try:
+            _apply_refund(db, refund, final_status="successful")
+        except AppError:
+            # The provider has returned the money but local fulfilment needs
+            # operator reconciliation. Do not mark a successful payment as
+            # a failed refund; retain an open processing state and audit data.
+            locked = _lock_refund(db, refund.id)
+            if locked is not None:
+                locked.status = "processing"
+                locked.provider_status = "processed_reconciliation_required"
+                db.commit()
+        return
 
+    locked = _lock_refund(db, refund.id)
     if locked is None:
         return
 
-    if status == "successful":
-        locked.status = "successful"
-        locked.processed_at = locked.processed_at or _now()
-    elif status == "failed":
+    if status == "failed":
         locked.status = "failed"
         locked.processed_at = _now()
     else:
         locked.status = "processing"
-
     db.commit()
