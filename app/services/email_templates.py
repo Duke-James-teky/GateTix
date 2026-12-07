@@ -216,6 +216,25 @@ def crew_invitation(
     )
 
 
+def event_announcement(
+    name: str,
+    event_title: str,
+    title: str,
+    body: str,
+    preferences_url: str,
+) -> tuple[str, str]:
+    """Email an event update to a registered attendee who opted in."""
+    return (
+        f"{event_title}: {title}",
+        f"Hello {name},\\n\\n"
+        f"An organiser has shared an update for {event_title}.\\n\\n"
+        f"{title}\\n\\n{body}\\n\\n"
+        "You are receiving this because you opted in to event update emails "
+        "and registered for this event. You can change this preference at any time: "
+        f"{preferences_url}" + SIGNATURE,
+    )
+
+
 def community_announcement(
     name: str,
     community_title: str,
