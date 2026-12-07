@@ -55,7 +55,7 @@ def test_concluded_bonny_events_keep_their_actual_2026_dates_and_artwork():
     assert riff["end"] == "2026-11-01T17:00:00+01:00"
     assert riff["poster"] == "/event-images/riff-2026-official-flyer.webp"
     assert riff["official"] is True
-    assert "official RIFF 2026" in riff["credit"]
+    assert "Official RIFF 2026" in riff["credit"]
 
 
 def test_battle_of_the_gangs_is_listed_only_with_confirmed_date_and_tbc_details():
@@ -71,6 +71,7 @@ def test_battle_of_the_gangs_is_listed_only_with_confirmed_date_and_tbc_details(
 
 def test_editorial_seed_account_is_created_as_a_non_login_system_user():
     db = MagicMock()
+    db.scalar.return_value = None
     user = get_or_create_editorial(db)
 
     assert user.name == EDITORIAL["name"]
