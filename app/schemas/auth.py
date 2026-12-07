@@ -148,6 +148,9 @@ class RegistrationResponse(BaseModel):
 
     message: str
     email: EmailStr
+    email_sent: bool = Field(
+        description="Whether the verification email provider accepted the initial message."
+    )
 
 
 class EmailVerificationResponse(BaseModel):
