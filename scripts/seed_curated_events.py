@@ -18,6 +18,7 @@ marked ``needs_verification`` for the admin team.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import secrets
 
 from sqlalchemy import select
 
@@ -76,7 +77,7 @@ CATALOGUE = [
         "city": "Bonny Island",
         "state": "Rivers",
         "format": "physical",
-        "start": "2026-12-19T08:00:00+01:00",
+        "start": "2026-12-19T06:00:00+01:00",
         "end": "2026-12-19T17:00:00+01:00",
         "source": "Bonny Island Marathon",
         "url": "https://www.bonnyislandmarathon.com.ng/bim/register",
@@ -88,11 +89,12 @@ CATALOGUE = [
         "official": True,
         "credit": "Official Bonny Island Marathon 2026 artwork (Bonny Island Marathon)",
         "description": (
-            "The 2026 Bonny Island Marathon takes place on Saturday, 19 December, from "
-            "8:00 am to 5:00 pm. The published route follows the Bonny–Bodo Road and "
-            "finishes at Government Girls Secondary School. The organiser lists free "
-            "registration and multiple race categories; use the official registration "
-            "page for current entry requirements."
+            "The 2026 Bonny Island Marathon takes place on Saturday, 19 December. The "
+            "organiser's race-day information lists a 6:00 am marathon start; the "
+            "Discover Bonny listing gives an overall event window of 8:00 am–5:00 pm. "
+            "The published route follows the Bonny–Bodo Road and finishes at Government "
+            "Girls Secondary School. Registration is free; check the organiser's page "
+            "for race-number collection and final race-day instructions."
         ),
     },
     {
@@ -120,6 +122,32 @@ CATALOGUE = [
             "centre. The published central programme is hosted at Faith Tabernacle, "
             "Canaanland; local viewing-centre session times should be confirmed with the "
             "Bonny church before attending."
+        ),
+    },
+    {
+        "key": "battle-of-the-gangs-bonny-2026",
+        "title": "Battle of the Gangs 2026",
+        "category": "community",
+        "venue": "Bonny Island (venue to be confirmed)",
+        "city": "Bonny Island",
+        "state": "Rivers",
+        "format": "physical",
+        "start": "2026-12-15T00:00:00+01:00",
+        "end": "2026-12-15T23:59:00+01:00",
+        "source": "Bonny Local Government Council (reported by ELANHUB Media)",
+        "url": "https://elanhub.net/bonny-lg-chairman-approves-n17m-for-battle-of-the-gangs-festive-season-events/",
+        "source_url": "https://elanhub.net/bonny-lg-chairman-approves-n17m-for-battle-of-the-gangs-festive-season-events/",
+        "verified": False,
+        "verified_at": "2026-12-07T06:00:00+00:00",
+        "time_tbc": True,
+        "price_note": "Admission details not announced",
+        "description": (
+            "Bonny Local Government announced that the second Battle of the Gangs "
+            "cultural competition is scheduled for Tuesday, 15 December 2026. The "
+            "published announcement confirms the date but does not provide a public "
+            "venue, start time or admission details. This listing is marked for "
+            "verification until the organising team confirms those details. Check "
+            "the linked report for updates before making plans."
         ),
     },
     {
@@ -623,10 +651,9 @@ CATALOGUE = [
         "verified": True,
         "verified_at": "2026-12-07T06:00:00+00:00",
         "time_tbc": True,
-        "poster": "https://www.riffestivals.com/img/2023/pic7.jpg",
-        "official": False,
-        "credit": "Festival archive photograph from the RIFF website (2023); not the 2026 flyer",
-        "gallery": ["https://www.riffestivals.com/img/2023/pic18.jpg"],
+        "poster": "/event-images/riff-2026-official-flyer.webp",
+        "official": True,
+        "credit": "Official RIFF 2026 event flyer (Rivers International Film Festival / Discover Bonny)",
         "description": (
             "The fourth Rivers International Film Festival ran from 29 October to "
             "1 November 2026. The festival website describes a four-day programme of "
@@ -649,7 +676,7 @@ CATALOGUE = [
         "url": "https://discoverbonny.com/bonny-island-investment-and-tourism-summit",
         "verified": True,
         "verified_at": "2026-12-07T06:00:00+00:00",
-        "poster": "https://res.cloudinary.com/b9m6glxq/image/upload/v1785930373/discoverbonny/admin-uploads/images/summit%20flyer%20Large.jpeg-1785930372.jpg",
+        "poster": "/event-images/bitis-2026.webp",
         "official": True,
         "credit": "Official BITIS 2026 summit flyer (Discover Bonny)",
         "gallery": [
@@ -1231,20 +1258,29 @@ CATALOGUE = [
 
 
 def get_or_create_editorial(db) -> User:
+    """Return a non-login system owner for curated event records.
+
+    Earlier versions used a fixed password in source control. Disable and
+    rotate that account when the seeder runs so the public repository never
+    provides credentials for an active organiser account.
+    """
     user = db.scalar(select(User).where(User.email == EDITORIAL["email"]))
-    if user:
+    if user is None:
+        user = User(
+            name=EDITORIAL["name"],
+            email=EDITORIAL["email"],
+            hashed_password=hash_password(secrets.token_urlsafe(48)),
+            role=UserRole.ORGANISER,
+            is_active=False,
+            is_email_verified=True,
+        )
+        db.add(user)
+        db.flush()
         return user
 
-    user = User(
-        name=EDITORIAL["name"],
-        email=EDITORIAL["email"],
-        hashed_password=hash_password("CuratedListing-Only-2026"),
-        role=UserRole.ORGANISER,
-        is_active=True,
-        is_email_verified=True,
-    )
-    db.add(user)
-    db.flush()
+    user.hashed_password = hash_password(secrets.token_urlsafe(48))
+    user.is_active = False
+    user.is_email_verified = True
     return user
 
 
@@ -1276,7 +1312,7 @@ def main() -> None:
                 "external_url": item["url"],
                 "source_name": item["source"],
                 "source_url": item.get("source_url", item["url"]),
-                "poster_url": item.get("poster"),
+                "poster_url": item.get("poster", event.poster_url if event is not None else None),
                 "gallery_urls": item.get("gallery", event.gallery_urls if event is not None else []),
                 "flyer_is_official": item.get("official", False),
                 "flyer_credit": item.get(
