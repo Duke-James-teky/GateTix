@@ -1,5 +1,6 @@
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,6 +14,11 @@ class OrderCreate(BaseModel):
     quantity: int = Field(gt=0)
     referral_code: str | None = Field(
         default=None, min_length=4, max_length=40, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    registration_answers: list[dict[str, Any]] = Field(
+        default_factory=list,
+        max_length=50,
+        description="One custom registration response per ticket.",
     )
 
 
