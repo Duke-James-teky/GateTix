@@ -1,12 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.models.enums import EventStatus, TicketStatus
 from app.models.event import Event
 from app.models.order import Order
+from app.models.payments import RefundRequest
 from app.models.ticket import Ticket
 
 # "The day of the event" is a calendar day in Nigerian time (UTC+1, no daylight saving).
@@ -36,12 +37,19 @@ def check_in_ticket(db: Session, event: Event, code: str) -> Ticket:
 
     # Challenge 3: one statement checks and changes the ticket together. Only a ticket
     # that is still 'valid' can match, so two scanners can never both succeed.
+    open_refund = exists(
+        select(RefundRequest.id).where(
+            RefundRequest.order_id == Ticket.order_id,
+            RefundRequest.status.in_(("pending", "approved", "processing")),
+        )
+    )
     ticket_id = db.scalar(
         update(Ticket)
         .where(
             Ticket.code == code,
             Ticket.status == TicketStatus.VALID,
             Ticket.order_id.in_(select(Order.id).where(Order.event_id == event.id)),
+            ~open_refund,
         )
         .values(status=TicketStatus.USED, checked_in_at=now)
         .returning(Ticket.id)
@@ -59,6 +67,14 @@ def check_in_ticket(db: Session, event: Event, code: str) -> Ticket:
             raise NotFoundError("Ticket not found for this event")
         if existing.status == TicketStatus.USED:
             raise ConflictError("This ticket has already been used")
+        refund_pending = db.scalar(
+            select(RefundRequest.id).where(
+                RefundRequest.order_id == existing.order_id,
+                RefundRequest.status.in_(("pending", "approved", "processing")),
+            ).limit(1)
+        )
+        if refund_pending is not None:
+            raise ConflictError("This ticket has a refund in progress and cannot be checked in")
         raise ConflictError("This ticket is no longer valid")
 
     db.commit()
