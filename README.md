@@ -24,7 +24,10 @@ SQLAlchemy is pinned to `>=2.0,<2.1` (see `requirements.txt`).
 | **Visitor** | Not logged in | Browse events, register, log in |
 | **Attendee** | Register (automatic) | Everything a visitor can, plus apply to become an organiser, reserve and buy tickets, view orders and tickets, request refunds |
 | **Organiser** | Apply as an attendee, then an admin approves | Everything an attendee can, plus create, edit, publish and cancel their own events and tiers, check tickets in, view sales reports |
-| **Admin** | Promoted directly in the database | Approve or reject organiser applications, suspend or restore events, view platform statistics |
+| **Promoter** | Apply as an attendee, then an admin approves | Use an individual promoter workspace and view event referral links, attributed orders and commission records |
+| **Community administrator** | Invited by a community owner and accepts the invitation | Manage only that community's members, events and announcements |
+| **Event crew** | Invited to a specific event and accepts the invitation | Access only assigned events and the permitted manager, check-in, finance, marketing or support tools |
+| **Admin** | Provisioned by the project owner | Approve organiser/promoter applications, moderate platform activity, review refunds and audit platform operations |
 
 A new account is always an attendee. There is no way to register as an organiser or admin.
 
@@ -73,7 +76,20 @@ python -m uvicorn app.main:app --reload
 
 Open http://127.0.0.1:8000/docs.
 
-**6. Make an admin (local only)**
+For local end-to-end testing, keep `ENVIRONMENT=development` and `PAYMENT_MODE=simulated` in `.env`. The simulated checkout issues real GateTix test tickets in your local database, but it never moves money. For the Paystack test checkout, set `PAYMENT_MODE=test` and provide valid Paystack **test** keys.
+
+**6. Seed local demo accounts (optional)**
+
+Run this only against your local PostgreSQL database:
+
+```powershell
+$env:GATETIX_ALLOW_DEMO_SEED = "yes"
+python -m scripts.seed_demo
+```
+
+Type `SEED LOCAL DEMO DATA` at the confirmation prompt. The script prints one-time passwords for newly created local demo users. It does not create or promote an administrator. First approve the pending organiser application in the admin dashboard, then run the script again to create the draft event, ticket tiers, sample community and pending community-admin invitation. Sign in to each account and accept its invitation before testing that workspace. The script refuses remote database hosts and production mode.
+
+**7. Make an admin (local only)**
 
 Register a normal account, then promote it in the database:
 
@@ -104,6 +120,9 @@ Listed in `.env.example`. Nothing secret is committed to Git.
 | `PAYSTACK_WEBHOOK_SECRET` | Signing secret Paystack shows for the webhook URL. **Leave empty until you generate it** | `whsec_...` |
 | `PAYSTACK_BASE_URL` | Paystack API base URL | `https://api.paystack.co` |
 | `PAYSTACK_TIMEOUT` | Paystack HTTP timeout in seconds | `20` |
+| `GATETIX_SERVICE_FEE_BPS` | GateTix service fee in basis points (100 bps = 1%) | `0` until a fee schedule is approved |
+| `PAYMENT_PROCESSING_FEE_BPS` | Configured estimated processing fee in basis points | `0` until verified with the provider |
+| `PAYMENT_PROCESSING_FEE_FIXED_MINOR` | Fixed processing fee in the order currency's minor unit | `0` until verified with the provider |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name | `your-cloud` |
 | `CLOUDINARY_API_KEY` | Cloudinary API key | `123456789012345` |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret. Server-side only | `...` |
