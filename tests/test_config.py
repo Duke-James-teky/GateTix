@@ -13,6 +13,7 @@ def make_settings(**overrides):
         "secret_key": "development-key",
         "environment": "development",
         "payment_mode": "test",
+        "frontend_base_url": "https://gatetix-frontend.pages.dev",
         "_env_file": None,
     }
     values.update(overrides)
@@ -66,4 +67,15 @@ def test_production_requires_an_https_non_local_frontend():
             environment="production",
             secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
             frontend_base_url="http://localhost:5173",
+        )
+
+
+def test_production_refuses_the_localhost_frontend_default():
+    with pytest.raises(ValidationError, match="Production FRONTEND_BASE_URL"):
+        Settings(
+            database_url=DATABASE_URL,
+            secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
+            environment="production",
+            payment_mode="test",
+            _env_file=None,
         )
