@@ -84,3 +84,17 @@ def test_order_persists_its_fee_quote_even_if_configuration_changes(
     assert body["service_fee_minor"] == 500
     assert body["processing_fee_minor"] == 258
     assert body["buyer_total_minor"] == 10_758
+
+    organiser_orders = client.get(
+        f"{API}/events/{event.id}/orders",
+        headers=auth(organiser),
+    )
+    assert organiser_orders.status_code == 200
+    item = organiser_orders.json()["items"][0]
+    assert item["total_minor"] == 10_000
+    assert item["service_fee_minor"] == 500
+    assert item["processing_fee_minor"] == 258
+    assert item["buyer_total_minor"] == 10_758
+    assert item["payment_provider"] is None
+    assert item["payment_reference"] is None
+    assert item["payment_status"] is None
