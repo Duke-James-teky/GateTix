@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlparse
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -78,6 +78,12 @@ class Settings(BaseSettings):
     paystack_base_url: str = "https://api.paystack.co"
     paystack_timeout: int = 20
     payment_callback_path: str = "/payment/callback"
+
+    # Checkout fees are configured in basis points (100 bps = 1%). Defaults
+    # remain zero until GateTix publishes its fee schedule and provider charges.
+    gatetix_service_fee_bps: int = Field(default=0, ge=0, le=10000)
+    payment_processing_fee_bps: int = Field(default=0, ge=0, le=10000)
+    payment_processing_fee_fixed_minor: int = Field(default=0, ge=0)
 
     # AI provider (provider-independent). "disabled" is the default: no paid
     # AI service is called until an operator configures one.
