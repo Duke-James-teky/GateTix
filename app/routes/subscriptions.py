@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.config import get_settings
 from app.core.dependencies import AdminUser, CurrentUser, DbSession
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.rate_limit import ai_limit, subscription_limit
 from app.models.subscriptions import (
     AiUsageRecord,
     SubscriptionPayment,
@@ -93,7 +94,7 @@ def my_ai_usage(
 
 
 
-@router.post("/ai/concierge", response_model=AiReply)
+@router.post("/ai/concierge", response_model=AiReply, dependencies=[ai_limit])
 def ai_concierge(
     data: ConciergeRequest,
     current_user: CurrentUser,
@@ -145,7 +146,11 @@ def ai_concierge(
         provider=result.get("provider", ""),
     )
 
-@router.post("/start", response_model=StartSubscriptionResponse)
+@router.post(
+    "/start",
+    response_model=StartSubscriptionResponse,
+    dependencies=[subscription_limit],
+)
 def start_subscription(
     data: StartSubscriptionRequest,
     current_user: CurrentUser,
@@ -156,7 +161,11 @@ def start_subscription(
     )
 
 
-@router.post("/verify", response_model=SubscriptionRead)
+@router.post(
+    "/verify",
+    response_model=SubscriptionRead,
+    dependencies=[subscription_limit],
+)
 def verify_subscription_payment(
     data: VerifySubscriptionRequest,
     current_user: CurrentUser,
@@ -179,7 +188,11 @@ def cancel_subscription(
     )
 
 
-@router.post("/{subscription_id}/renew", response_model=StartSubscriptionResponse)
+@router.post(
+    "/{subscription_id}/renew",
+    response_model=StartSubscriptionResponse,
+    dependencies=[subscription_limit],
+)
 def renew_subscription(
     subscription_id: int,
     current_user: CurrentUser,
