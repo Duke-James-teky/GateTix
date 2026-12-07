@@ -42,7 +42,8 @@ class Settings(BaseSettings):
     offline_scan_batch_limit: int = 500
 
     # Frontend
-    frontend_base_url: str = "http://localhost:5173"
+    # Safe hosted default. Local development overrides this in .env.
+    frontend_base_url: str = "https://gatetix-frontend.pages.dev"
     # The deployed Cloudflare Pages origin is allowed by default, because the
     # deployed frontend is what the API serves in production. See cors_origins
     # for the full, de-duplicated list.
