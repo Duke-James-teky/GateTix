@@ -67,7 +67,7 @@ CATALOGUE = [
             "packages are listed from NGN 37,000; free entry is also available. Check the official " 
             "event page for current package availability before making travel plans."
         ),
-    }
+    },
     {
         "key": "bonny-island-marathon-2026",
         "title": "Bonny Island Marathon 2026",
@@ -94,7 +94,7 @@ CATALOGUE = [
             "registration and multiple race categories; use the official registration "
             "page for current entry requirements."
         ),
-    }
+    },
     {
         "key": "shiloh-2026-bonny",
         "title": "SHILOH 2026 — Bonny Viewing Centre",
@@ -121,7 +121,7 @@ CATALOGUE = [
             "Canaanland; local viewing-centre session times should be confirmed with the "
             "Bonny church before attending."
         ),
-    }
+    },
     {
         "key": "rivers-beach-festival-2027",
         "title": "Rivers Beach Festival & Tourism 2027",
@@ -634,7 +634,7 @@ CATALOGUE = [
             "edition has concluded; the linked artwork is an archive photograph, not "
             "a 2026 event poster."
         ),
-    }
+    },
     {
         "key": "bitis-2026",
         "title": "Bonny Island Investment & Tourism Summit (BITIS) 2026",
@@ -661,7 +661,7 @@ CATALOGUE = [
             "industry, investors and community stakeholders around tourism, investment "
             "and the island's development. This edition has concluded."
         ),
-    }
+    },
     {
         "key": "clean-bonny-initiative-2026",
         "title": "Clean Bonny Initiative",
@@ -1152,7 +1152,7 @@ CATALOGUE = [
             "admission terms were not stated in the reports; confirm locally before "
             "attending. GateTix does not issue tickets for this external event."
         ),
-    }
+    },
     {
         "key": "bonny-kingdom-boat-regatta-2026",
         "title": "Bonny Kingdom Boat Regatta — Fourth Edition",
