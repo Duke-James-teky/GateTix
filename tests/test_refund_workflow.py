@@ -350,3 +350,66 @@ def test_open_refund_blocks_checkin_until_provider_confirmation(
     assert "refund in progress" in response.json()["detail"].lower()
     db.refresh(ticket)
     assert ticket.status == TicketStatus.VALID
+
+
+def test_event_cancellation_waits_for_a_processing_provider_refund(
+    client, db, sale, auth, paystack_mode, fake_paystack, monkeypatch
+):
+    organiser, buyer, event, tier = sale
+    order_id = reserve(client, auth(buyer), tier.id, 1).json()["id"]
+    init = pay_with_paystack(client, auth(buyer), order_id, fake_paystack)
+    monkeypatch.setattr(
+        "app.services.paystack_service.refund_transaction",
+        lambda *args, **kwargs: {"id": "rf-event-processing", "status": "processing"},
+    )
+
+    cancelled = client.post(
+        f"{API}/events/{event.id}/cancel", headers=auth(organiser)
+    )
+
+    assert cancelled.status_code == 200
+    db.expire_all()
+    order = db.get(Order, order_id)
+    refund_row = db.query(RefundRequest).filter_by(order_id=order_id).one()
+    ticket = db.query(Ticket).filter_by(order_id=order_id).one()
+    db.refresh(tier)
+    assert order.status == OrderStatus.PAID
+    assert refund_row.status == "processing"
+    assert ticket.status == TicketStatus.VALID
+    assert tier.sold == 1
+
+    completed = _refund_webhook(
+        client, init["reference"], "rf-event-processing", "processed"
+    )
+    assert completed.status_code == 200
+    db.expire_all()
+    assert db.get(Order, order_id).status == OrderStatus.REFUNDED
+    assert db.query(Ticket).filter_by(order_id=order_id).one().status == TicketStatus.REFUNDED
+    db.refresh(tier)
+    assert tier.sold == 0
+
+
+def test_failed_provider_refund_during_event_cancellation_does_not_fake_a_refund(
+    client, db, sale, auth, paystack_mode, fake_paystack, monkeypatch
+):
+    organiser, buyer, event, tier = sale
+    order_id = reserve(client, auth(buyer), tier.id, 1).json()["id"]
+    pay_with_paystack(client, auth(buyer), order_id, fake_paystack)
+    monkeypatch.setattr(
+        "app.services.paystack_service.refund_transaction",
+        lambda *args, **kwargs: {"id": "rf-event-failed", "status": "failed"},
+    )
+
+    cancelled = client.post(
+        f"{API}/events/{event.id}/cancel", headers=auth(organiser)
+    )
+
+    assert cancelled.status_code == 200
+    db.expire_all()
+    assert db.get(Order, order_id).status == OrderStatus.PAID
+    assert db.query(Ticket).filter_by(order_id=order_id).one().status == TicketStatus.VALID
+    refund_row = db.query(RefundRequest).filter_by(order_id=order_id).one()
+    assert refund_row.status == "failed"
+    assert refund_row.provider_status == "failed"
+    db.refresh(tier)
+    assert tier.sold == 1
