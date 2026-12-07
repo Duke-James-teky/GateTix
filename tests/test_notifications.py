@@ -38,6 +38,42 @@ def test_a_confirmed_payment_notifies_the_buyer(
     assert count["unread"] == 1
 
 
+def test_free_registration_issues_passes_and_sends_confirmation(
+    client, make_user, make_event, make_tier, auth, sent_emails
+):
+    from app.models.enums import OrderStatus, UserRole
+
+    organiser = make_user(role=UserRole.ORGANISER)
+    tier = make_tier(make_event(organiser), price_minor=0, quantity=5)
+    attendee = make_user()
+
+    response = client.post(
+        f"{API}/orders",
+        json={"tier_id": tier.id, "quantity": 2},
+        headers=auth(attendee),
+    )
+
+    assert response.status_code == 201
+    order = response.json()
+    assert order["status"] == OrderStatus.PAID.value
+    assert order["total_minor"] == 0
+    assert len(order["tickets"]) == 2
+    codes = [ticket["code"] for ticket in order["tickets"]]
+    assert len(set(codes)) == 2
+
+    inbox = client.get(f"{API}/notifications", headers=auth(attendee)).json()
+    assert inbox["total"] == 1
+    assert inbox["items"][0]["notification_type"] == "registration.confirmed"
+
+    confirmation = next(
+        email for email in sent_emails
+        if email["recipient"] == attendee.email
+        and "registration" in email["subject"].lower()
+    )
+    assert all(code in confirmation["body"] for code in codes)
+    assert "/my-tickets" in confirmation["body"]
+
+
 def test_the_payment_email_goes_through_the_outbox(
     client, make_user, make_event, make_tier, auth, sent_emails
 ):
