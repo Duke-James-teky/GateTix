@@ -10,7 +10,9 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -55,6 +57,27 @@ class Event(Base):
     venue: Mapped[str] = mapped_column(String(200))
     city: Mapped[str] = mapped_column(String(100), index=True)
     category: Mapped[str] = mapped_column(String(50), index=True)
+    event_type: Mapped[str] = mapped_column(
+        String(40), default="other", server_default="other", nullable=False
+    )
+    subcategory: Mapped[str | None] = mapped_column(String(80))
+    short_description: Mapped[str | None] = mapped_column(String(280))
+    contact_name: Mapped[str | None] = mapped_column(String(100))
+    contact_email: Mapped[str | None] = mapped_column(String(254))
+    contact_phone: Mapped[str | None] = mapped_column(String(40))
+    highlights: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
+    instructions: Mapped[str | None] = mapped_column(Text)
+    gallery_urls: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
+    gallery_public_ids: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
+    registration_fields: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
 
     # Original currency selected by the event organiser.
     # Ticket tiers will inherit this currency.

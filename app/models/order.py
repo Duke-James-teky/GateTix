@@ -12,6 +12,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -73,6 +74,10 @@ class Order(Base):
     )
 
     quantity: Mapped[int]
+
+    registration_answers: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
 
     # Total stored in the minor unit of the order's currency.
     total_minor: Mapped[int] = mapped_column(BigInteger)
