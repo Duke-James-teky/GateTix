@@ -55,7 +55,9 @@ def test_order_persists_its_fee_quote_even_if_configuration_changes(
     from app.services import fee_service
     from types import SimpleNamespace
 
-    organiser = make_user(role="organiser")
+    from app.models.enums import UserRole
+
+    organiser = make_user(role=UserRole.ORGANISER)
     event = make_event(organiser)
     tier = make_tier(event, price_minor=10_000, quantity=5)
     attendee = make_user()
