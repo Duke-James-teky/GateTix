@@ -313,7 +313,24 @@ def _apply_refund(
         db.commit()
         return _reload_refund(db, refund.id)
 
-    _check_refundable(db, order, tier)
+    # Eligibility was checked when the request was created. Provider
+    # processing can cross the 48-hour cutoff, so do not re-run that time
+    # window after the provider has confirmed the refund. Open refunds block
+    # check-in while awaiting this final confirmation.
+    if order.status != OrderStatus.PAID:
+        raise ConflictError("This order is no longer eligible for refund finalisation")
+
+    used_tickets = db.scalar(
+        select(func.count())
+        .select_from(Ticket)
+        .where(
+            Ticket.order_id == order.id,
+            Ticket.status == TicketStatus.USED,
+        )
+    ) or 0
+    if used_tickets:
+        raise ConflictError("A ticket was checked in while the refund was processing")
+
     _refund_paid_order(db, order, tier)
 
     refund.status = final_status
@@ -350,6 +367,18 @@ def _apply_refund(
     return _reload_refund(db, refund.id)
 
 
+def finalize_provider_refund(db: Session, refund_id: int) -> RefundRequest:
+    """Finalise local order/ticket state after a signed success webhook."""
+    refund = _lock_refund(db, refund_id)
+    if refund is None:
+        raise NotFoundError("Refund not found")
+    if refund.status == "successful":
+        return _reload_refund(db, refund.id)
+    if refund.status not in {"approved", "processing", "failed"}:
+        raise ConflictError("This refund has not been submitted to the provider")
+    return _apply_refund(db, refund, final_status="successful")
+
+
 def _promote_waitlist(db: Session, tier_id: int) -> None:
     """Offer released tickets to the waitlist, without holding inventory."""
     from app.services.waitlist_service import promote_waiters
@@ -372,12 +401,14 @@ def refund_order(db: Session, order: Order) -> Order:
     try:
         refund, provider_status = _provider_refund(db, refund)
     except AppError:
+        # A timeout or provider error may happen after the provider accepted
+        # the request. Keep the refund open so a retry cannot issue a second
+        # refund; reconcile it with the provider webhook/reference instead.
         locked = _lock_refund(db, refund.id)
 
         if locked is not None:
-            locked.status = "failed"
-            locked.provider_status = "provider_error"
-            locked.processed_at = _now()
+            locked.status = "processing"
+            locked.provider_status = "submission_status_unknown"
             db.commit()
 
         raise
@@ -392,8 +423,15 @@ def refund_order(db: Session, order: Order) -> Order:
 
         raise ConflictError("The payment provider rejected the refund")
 
-    final_status = "processing" if provider_status == "processing" else "successful"
-    _apply_refund(db, refund, final_status=final_status)
+    if provider_status == "processing":
+        locked = _lock_refund(db, refund.id)
+        if locked is not None:
+            locked.status = "processing"
+            db.commit()
+        # The order and tickets remain unchanged until a successful webhook.
+        return _reload_order(db, order.id)
+
+    _apply_refund(db, refund, final_status="successful")
 
     return _reload_order(db, order.id)
 
@@ -569,7 +607,15 @@ def decide_refund_request(
     )
     db.commit()
 
-    refund, provider_status = _provider_refund(db, refund)
+    try:
+        refund, provider_status = _provider_refund(db, refund)
+    except AppError:
+        locked = _lock_refund(db, refund.id)
+        if locked is not None:
+            locked.status = "processing"
+            locked.provider_status = "submission_status_unknown"
+            db.commit()
+        raise
 
     if provider_status == "failed":
         locked = _lock_refund(db, refund.id)
@@ -581,10 +627,15 @@ def decide_refund_request(
 
         raise ConflictError("The payment provider rejected the refund")
 
-    final_status = "processing" if provider_status == "processing" else "successful"
+    if provider_status == "processing":
+        locked = _lock_refund(db, refund.id)
+        if locked is not None:
+            locked.status = "processing"
+            db.commit()
+        return _reload_refund(db, refund.id)
 
     try:
-        return _apply_refund(db, refund, final_status=final_status)
+        return _apply_refund(db, refund, final_status="successful")
     except AppError:
         # The provider accepted the refund but the order could no longer be
         # refunded locally (for example a ticket was scanned meanwhile).
