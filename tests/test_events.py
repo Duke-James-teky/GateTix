@@ -181,13 +181,21 @@ def test_published_event_cannot_be_published_again(
     assert response.status_code == 409
 
 
-def test_draft_events_are_not_publicly_visible(client, make_user, make_event):
+def test_draft_events_are_not_publicly_visible_without_side_effects(
+    client, make_user, make_event, monkeypatch
+):
     organiser = make_user(UserRole.ORGANISER)
     event = make_event(organiser, status=EventStatus.DRAFT)
+    cleanup_calls = []
+    monkeypatch.setattr(
+        "app.services.event_service.release_expired_reservations",
+        lambda db, event_id: cleanup_calls.append(event_id),
+    )
 
     response = client.get(f"{API}/events/{event.id}")
 
     assert response.status_code == 404
+    assert cleanup_calls == []
 
 
 def test_public_event_page_shows_ticket_tiers(
@@ -361,3 +369,56 @@ def test_currency_can_change_after_reservation_expires(
 
     db.refresh(order)
     assert order.status == OrderStatus.EXPIRED
+
+
+def test_event_create_persists_event_type_and_registration_form(
+    client, make_user, auth
+):
+    organiser = make_user(UserRole.ORGANISER)
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(
+            short_description="A practical community workshop",
+            event_type="workshops_training",
+            subcategory="Digital skills",
+            contact_name="Event Support",
+            contact_email="support@example.com",
+            contact_phone="+2348012345678",
+            highlights=["Hands-on learning", "Networking"],
+            instructions="Bring a valid ID.",
+            registration_fields=[
+                {
+                    "id": "institution",
+                    "label": "Institution",
+                    "type": "short_text",
+                    "required": True,
+                    "options": [],
+                }
+            ],
+        ),
+        headers=auth(organiser),
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["event_type"] == "workshops_training"
+    assert body["short_description"] == "A practical community workshop"
+    assert body["contact_email"] == "support@example.com"
+    assert body["highlights"] == ["Hands-on learning", "Networking"]
+    assert body["registration_fields"][0]["id"] == "institution"
+
+
+def test_event_create_rejects_duplicate_registration_field_ids(
+    client, make_user, auth
+):
+    organiser = make_user(UserRole.ORGANISER)
+    response = client.post(
+        f"{API}/events",
+        json=event_payload(
+            registration_fields=[
+                {"id": "email_address", "label": "Email address", "type": "email", "required": True},
+                {"id": "email_address", "label": "Alternate email", "type": "email", "required": False},
+            ],
+        ),
+        headers=auth(organiser),
+    )
+    assert response.status_code == 422

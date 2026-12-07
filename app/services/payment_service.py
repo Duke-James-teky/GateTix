@@ -259,7 +259,7 @@ def start_payment(db: Session, order: Order, buyer: User) -> dict:
         provider=PAYSTACK,
         reference=reference,
         status=PaymentStatus.PENDING.value,
-        amount_minor=order.total_minor,
+        amount_minor=order.buyer_total_minor,
         currency=order.currency,
     )
     db.add(payment)
@@ -279,7 +279,7 @@ def start_payment(db: Session, order: Order, buyer: User) -> dict:
     try:
         data = paystack_service.initialize_transaction(
             email=buyer.email,
-            amount_minor=order.total_minor,
+            amount_minor=order.buyer_total_minor,
             currency=order.currency,
             reference=reference,
             callback_url=settings.payment_callback_url,
@@ -501,7 +501,7 @@ def fulfil_payment(db: Session, payment: PaymentTransaction) -> str:
             notification_type="payment.unfulfilled",
             title="Payment received but no tickets were issued",
             body=(
-                f"We received {order.total_minor} {order.currency} (minor units) "
+                f"We received {order.buyer_total_minor} {order.currency} (minor units) "
                 f"for {event_title}, but the reservation had already expired. "
                 "A refund is being arranged."
             ),
@@ -510,7 +510,7 @@ def fulfil_payment(db: Session, payment: PaymentTransaction) -> str:
             email=email_templates.payment_unfulfilled(
                 buyer.name if buyer is not None else "there",
                 event_title,
-                order.total_minor,
+                order.buyer_total_minor,
                 order.currency,
             ),
         )
@@ -553,7 +553,7 @@ def fulfil_payment(db: Session, payment: PaymentTransaction) -> str:
         notification_type="payment.confirmed",
         title=f"Payment confirmed for {event.title}",
         body=(
-            f"Your payment of {order.total_minor} {order.currency} (minor units) "
+            f"Your payment of {order.buyer_total_minor} {order.currency} (minor units) "
             f"was confirmed and {order.quantity} ticket(s) were issued."
         ),
         resource_type="order",
@@ -562,7 +562,7 @@ def fulfil_payment(db: Session, payment: PaymentTransaction) -> str:
             buyer.name if buyer is not None else "there",
             event.title,
             order.quantity,
-            order.total_minor,
+            order.buyer_total_minor,
             order.currency,
             [ticket.code for ticket in tickets],
         ),
@@ -597,7 +597,7 @@ def _open_refund(
         requested_by=order.attendee_id,
         reason=reason[:1000],
         status="pending",
-        amount_minor=order.total_minor,
+        amount_minor=order.buyer_total_minor,
         currency=order.currency,
     )
 
@@ -635,7 +635,7 @@ def pay_order(db: Session, order: Order) -> Order:
         provider=SIMULATED,
         reference=f"SIM-{order.id}-{uuid4().hex.upper()}",
         status=PaymentStatus.SUCCESSFUL.value,
-        amount_minor=order.total_minor,
+        amount_minor=order.buyer_total_minor,
         currency=order.currency,
         gateway_response="Simulated payment (development only)",
         verified_at=now,
@@ -667,7 +667,7 @@ def pay_order(db: Session, order: Order) -> Order:
         notification_type="payment.confirmed",
         title=f"Payment confirmed for {event.title}",
         body=(
-            f"Your payment of {order.total_minor} {order.currency} (minor units) "
+            f"Your payment of {order.buyer_total_minor} {order.currency} (minor units) "
             f"was confirmed and {order.quantity} ticket(s) were issued."
         ),
         resource_type="order",
@@ -676,7 +676,7 @@ def pay_order(db: Session, order: Order) -> Order:
             buyer.name if buyer is not None else "there",
             event.title,
             order.quantity,
-            order.total_minor,
+            order.buyer_total_minor,
             order.currency,
             [ticket.code for ticket in tickets],
         ),
@@ -854,9 +854,12 @@ def _handle_refund_event(db: Session, data: dict) -> str:
 
             if payment is not None:
                 refund = db.scalar(
-                    select(RefundRequest).where(
-                        RefundRequest.order_id == payment.order_id
+                    select(RefundRequest)
+                    .where(
+                        RefundRequest.order_id == payment.order_id,
+                        RefundRequest.status.in_(OPEN_REFUND_STATUSES),
                     )
+                    .order_by(RefundRequest.id.desc())
                 )
 
     if refund is None:
@@ -867,11 +870,18 @@ def _handle_refund_event(db: Session, data: dict) -> str:
 
     refund.provider_status = (str(data.get("status") or "")[:40] or None)
 
-    if status == "successful" and refund.status != "failed":
-        refund.status = "successful"
-        refund.processed_at = refund.processed_at or _now()
-    elif status == "failed":
+    if status == "successful":
+        # A signed provider confirmation is the point at which tickets are
+        # finally voided and inventory is released. Until then the open refund
+        # record prevents check-in but leaves the order's inventory untouched.
+        from app.services.refund_service import finalize_provider_refund
+
+        finalize_provider_refund(db, refund.id)
+    elif status == "failed" and refund.status != "successful":
         refund.status = "failed"
+        refund.processed_at = _now()
+    elif status == "processing" and refund.status not in {"successful", "failed"}:
+        refund.status = "processing"
 
     db.flush()
 

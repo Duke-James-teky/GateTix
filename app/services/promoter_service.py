@@ -20,6 +20,7 @@ from app.models.order import Order
 from app.models.user import User
 from app.schemas.promoter import PromoterApplicationDecision, PromoterLinkCreate
 from app.services import email_templates, notification_service
+from app.services.audit_service import record_admin_action
 from app.utils.pagination import PageParams, paginate
 
 
@@ -61,6 +62,21 @@ def apply_to_become_promoter(
         ) from None
 
     return application
+
+
+def list_approved_promoters(db: Session) -> list[dict]:
+    """List active, approved promoters without exposing private account details."""
+    rows = db.execute(
+        select(User.id, User.name)
+        .join(PromoterProfile, PromoterProfile.user_id == User.id)
+        .where(
+            PromoterProfile.status == ApplicationStatus.APPROVED,
+            User.is_active.is_(True),
+        )
+        .group_by(User.id, User.name)
+        .order_by(func.lower(User.name), User.id)
+    ).all()
+    return [{"user_id": user_id, "name": name} for user_id, name in rows]
 
 
 def list_promoter_applications(
@@ -132,6 +148,18 @@ def review_promoter_application(
             resource_id=application.id,
             email=email_templates.promoter_decision(applicant.name, approved),
         )
+
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action=f"promoter_application.{application.status.value}",
+        target_type="promoter_application",
+        target_id=application.id,
+        details={
+            "user_id": application.user_id,
+            "status": application.status.value,
+        },
+    )
 
     db.commit()
 

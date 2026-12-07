@@ -2,9 +2,10 @@
 
 
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from sqlalchemy.orm import Session
 
@@ -21,19 +22,25 @@ from app.models.enums import ApplicationStatus, EventStatus, OrderStatus, UserRo
 
 from app.models.event import Event
 
-from app.models.growth import AdminAuditLog
+from app.models.growth import AdminAuditLog, CommunityMembership, EventSeries, CheckinDevice
 
 from app.models.order import Order
 
 from app.models.payments import RefundRequest
 
 from app.models.user import User
+from app.models.ticket import Ticket
+from app.models.user_session import UserSession
 
 from app.schemas.admin import (
     AdminUserUpdate,
     EventArtworkUpdate,
     EventModeration,
     PlatformStats,
+    AdminAnalyticsRead,
+    AdminCommunityVisibilityUpdate,
+    AdminCheckinDeviceUpdate,
+    AdminSessionRevokeResponse,
 )
 
 from app.services import media_service, notification_service
@@ -228,6 +235,7 @@ def moderate_event(
 
 
 
+    previous_status = str(event.status)
     event.status = target
 
 
@@ -246,7 +254,7 @@ def moderate_event(
 
             target_id=event.id,
 
-            details={"previous_status": str(event.status)},
+            details={"previous_status": previous_status, "new_status": target.value},
 
         )
 
@@ -306,7 +314,7 @@ def get_platform_stats(db: Session) -> PlatformStats:
 
         select(Order.currency, func.sum(Order.total_minor))
 
-        .where(Order.status == OrderStatus.PAID)
+        .where(Order.status == OrderStatus.PAID, Order.total_minor > 0)
 
         .group_by(Order.currency)
 
@@ -455,6 +463,11 @@ def set_user_active(
         )
 
 
+
+    if user.role == UserRole.ADMIN:
+        raise ForbiddenError(
+            "Administrator accounts cannot be deactivated through user management"
+        )
 
     user.is_active = data.is_active
 
@@ -664,19 +677,31 @@ def recent_activity(db: Session, limit: int = 50) -> list[AdminAuditLog]:
 
 
 
-def list_activity(db: Session, limit: int = 50) -> list[dict]:
-
-    """Return recent administrative actions with their details parsed."""
-
+def list_activity(
+    db: Session,
+    limit: int = 50,
+    *,
+    action: str | None = None,
+    target_type: str | None = None,
+    actor_id: int | None = None,
+) -> list[dict]:
+    """Return recent administrative actions with optional audit filters."""
     import json
 
+    statement = select(AdminAuditLog)
+    if action:
+        statement = statement.where(AdminAuditLog.action == action)
+    if target_type:
+        statement = statement.where(AdminAuditLog.target_type == target_type)
+    if actor_id is not None:
+        statement = statement.where(AdminAuditLog.actor_id == actor_id)
 
-
+    rows = db.scalars(
+        statement.order_by(AdminAuditLog.id.desc()).limit(max(1, min(limit, 200)))
+    ).all()
     activity = []
 
-
-
-    for row in recent_activity(db, limit):
+    for row in rows:
 
         try:
 
@@ -714,3 +739,311 @@ def list_activity(db: Session, limit: int = 50) -> list[dict]:
 
     return activity
 
+
+
+
+def get_admin_analytics(db: Session, *, days: int = 30) -> AdminAnalyticsRead:
+    """Return daily paid ticket sales and check-ins in the Africa/Lagos timezone.
+
+    Revenue remains grouped by currency. The function creates every calendar
+    day in the selected period, including days with no activity, so chart
+    timelines are stable and do not visually skip zero-activity days.
+    """
+    local_tz = ZoneInfo("Africa/Lagos")
+    today = datetime.now(local_tz).date()
+    starts_on = today - timedelta(days=days - 1)
+    ends_on = today
+    start_at = datetime.combine(starts_on, time.min, tzinfo=local_tz).astimezone(
+        timezone.utc
+    )
+    end_at = datetime.combine(
+        ends_on + timedelta(days=1), time.min, tzinfo=local_tz
+    ).astimezone(timezone.utc)
+
+    daily_sales: dict[date, dict] = {
+        starts_on + timedelta(days=offset): {
+            "day": starts_on + timedelta(days=offset),
+            "paid_orders": 0,
+            "tickets_sold": 0,
+            "revenue": {},
+        }
+        for offset in range(days)
+    }
+    daily_checkins: dict[date, int] = {
+        starts_on + timedelta(days=offset): 0
+        for offset in range(days)
+    }
+
+    sales_rows = db.execute(
+        select(Order.paid_at, Order.currency, Order.quantity, Order.total_minor)
+        .where(
+            Order.status == OrderStatus.PAID,
+            Order.total_minor > 0,
+            Order.paid_at.is_not(None),
+            Order.paid_at >= start_at,
+            Order.paid_at < end_at,
+        )
+    ).all()
+
+    for paid_at, currency, quantity, amount_minor in sales_rows:
+        if paid_at.tzinfo is None:
+            paid_at = paid_at.replace(tzinfo=timezone.utc)
+        day = paid_at.astimezone(local_tz).date()
+        bucket = daily_sales.get(day)
+        if bucket is None:
+            continue
+        bucket["paid_orders"] += 1
+        bucket["tickets_sold"] += int(quantity or 0)
+        currency_key = str(currency)
+        bucket["revenue"][currency_key] = (
+            bucket["revenue"].get(currency_key, 0) + int(amount_minor or 0)
+        )
+
+    checkin_rows = db.scalars(
+        select(Ticket.checked_in_at).where(
+            Ticket.status == "used",
+            Ticket.checked_in_at.is_not(None),
+            Ticket.checked_in_at >= start_at,
+            Ticket.checked_in_at < end_at,
+        )
+    ).all()
+
+    for checked_in_at in checkin_rows:
+        if checked_in_at.tzinfo is None:
+            checked_in_at = checked_in_at.replace(tzinfo=timezone.utc)
+        day = checked_in_at.astimezone(local_tz).date()
+        if day in daily_checkins:
+            daily_checkins[day] += 1
+
+    sales = [
+        {
+            "day": row["day"],
+            "paid_orders": row["paid_orders"],
+            "tickets_sold": row["tickets_sold"],
+            "revenue_by_currency": [
+                {"currency": currency, "amount_minor": amount}
+                for currency, amount in sorted(row["revenue"].items())
+            ],
+        }
+        for _, row in sorted(daily_sales.items())
+    ]
+    checkins = [
+        {"day": day, "checkins": count}
+        for day, count in sorted(daily_checkins.items())
+    ]
+
+    return AdminAnalyticsRead(
+        days=days,
+        starts_on=starts_on,
+        ends_on=ends_on,
+        sales_by_day=sales,
+        checkins_by_day=checkins,
+    )
+
+
+
+def list_communities(
+    db: Session,
+    params: PageParams,
+    *,
+    is_public: bool | None = None,
+) -> dict:
+    """List community/event-series records with owner and membership summaries."""
+    query = select(EventSeries)
+    if is_public is not None:
+        query = query.where(EventSeries.is_public.is_(is_public))
+    query = query.order_by(EventSeries.created_at.desc(), EventSeries.id.desc())
+    page = paginate(db, query, params)
+    items = page["items"]
+    if not items:
+        return page
+
+    community_ids = [item.id for item in items]
+    owner_ids = {item.organiser_id for item in items}
+    owners = {
+        owner.id: owner.name
+        for owner in db.scalars(select(User).where(User.id.in_(owner_ids))).all()
+    }
+    member_rows = db.execute(
+        select(
+            CommunityMembership.community_id,
+            func.count(CommunityMembership.id),
+        )
+        .where(
+            CommunityMembership.community_id.in_(community_ids),
+            CommunityMembership.status == "active",
+        )
+        .group_by(CommunityMembership.community_id)
+    ).all()
+    members = {int(community_id): int(count) for community_id, count in member_rows}
+
+    page["items"] = [
+        {
+            "id": item.id,
+            "organiser_id": item.organiser_id,
+            "organiser_name": owners.get(item.organiser_id, "Unknown organiser"),
+            "title": item.title,
+            "description": item.description,
+            "is_public": item.is_public,
+            "member_count": members.get(item.id, 0),
+            "created_at": item.created_at,
+        }
+        for item in items
+    ]
+    return page
+
+
+def set_community_visibility(
+    db: Session,
+    community_id: int,
+    admin: User,
+    is_public: bool,
+) -> dict:
+    """Hide or restore a community without deleting its memberships or events."""
+    community = db.scalar(
+        select(EventSeries)
+        .where(EventSeries.id == community_id)
+        .with_for_update()
+    )
+    if community is None:
+        raise NotFoundError("Community not found")
+    if community.is_public == is_public:
+        raise ConflictError(
+            "This community is already " + ("public" if is_public else "hidden")
+        )
+
+    previous = community.is_public
+    community.is_public = is_public
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action="community.visibility_changed",
+        target_type="community",
+        target_id=community.id,
+        details={"previous_is_public": previous, "is_public": is_public},
+    )
+    notification_service.notify(
+        db,
+        user_id=community.organiser_id,
+        notification_type="admin.community_visibility",
+        title="An administrator updated your community",
+        body=(
+            "Your community is now visible on GateTix."
+            if is_public
+            else "Your community has been hidden from public discovery. Its members and content have not been deleted."
+        ),
+        resource_type="community",
+        resource_id=community.id,
+    )
+    db.commit()
+    db.refresh(community)
+    owner = db.get(User, community.organiser_id)
+    member_count = db.scalar(
+        select(func.count(CommunityMembership.id)).where(
+            CommunityMembership.community_id == community.id,
+            CommunityMembership.status == "active",
+        )
+    ) or 0
+    return {
+        "id": community.id,
+        "organiser_id": community.organiser_id,
+        "organiser_name": owner.name if owner else "Unknown organiser",
+        "title": community.title,
+        "description": community.description,
+        "is_public": community.is_public,
+        "member_count": int(member_count),
+        "created_at": community.created_at,
+    }
+
+
+def list_checkin_devices(
+    db: Session,
+    params: PageParams,
+    *,
+    is_active: bool | None = None,
+) -> dict:
+    """List device registrations without returning device-key material."""
+    query = select(CheckinDevice)
+    if is_active is not None:
+        query = query.where(CheckinDevice.is_active.is_(is_active))
+    query = query.order_by(CheckinDevice.created_at.desc(), CheckinDevice.id.desc())
+    return paginate(db, query, params)
+
+
+def set_checkin_device_active(
+    db: Session,
+    device_id: int,
+    admin: User,
+    data: AdminCheckinDeviceUpdate,
+) -> CheckinDevice:
+    """Activate or revoke a check-in device and record the administrator action."""
+    device = db.scalar(
+        select(CheckinDevice)
+        .where(CheckinDevice.id == device_id)
+        .with_for_update()
+    )
+    if device is None:
+        raise NotFoundError("Check-in device not found")
+    if device.is_active == data.is_active:
+        raise ConflictError(
+            "This check-in device is already "
+            + ("active" if data.is_active else "revoked")
+        )
+
+    device.is_active = data.is_active
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action="checkin_device.activated" if data.is_active else "checkin_device.revoked",
+        target_type="checkin_device",
+        target_id=device.id,
+        details={"event_id": device.event_id, "owner_user_id": device.user_id},
+    )
+    db.commit()
+    db.refresh(device)
+    return device
+
+
+def list_active_sessions(db: Session, params: PageParams) -> dict:
+    """List active, unexpired sessions without exposing refresh-token hashes."""
+    now = datetime.now(timezone.utc)
+    query = select(UserSession).where(
+        UserSession.revoked_at.is_(None),
+        UserSession.expires_at > now,
+    ).order_by(UserSession.last_used_at.desc(), UserSession.id.desc())
+    return paginate(db, query, params)
+
+
+def revoke_user_sessions(
+    db: Session,
+    user_id: int,
+    admin: User,
+) -> AdminSessionRevokeResponse:
+    """Revoke all sessions for a user and log the security action."""
+    target = db.get(User, user_id)
+    if target is None:
+        raise NotFoundError("User not found")
+
+    now = datetime.now(timezone.utc)
+    result = db.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id == target.id,
+            UserSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    revoked_count = int(result.rowcount or 0)
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action="user.sessions_revoked",
+        target_type="user",
+        target_id=target.id,
+        details={"revoked_sessions": revoked_count, "target_role": target.role.value},
+    )
+    db.commit()
+    return AdminSessionRevokeResponse(
+        user_id=target.id,
+        revoked_sessions=revoked_count,
+    )

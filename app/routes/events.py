@@ -15,6 +15,8 @@ from app.routes.responses import (
 )
 from app.models.enums import EventStatus
 from app.schemas.event import (
+    EventAnnouncementCreate,
+    EventAnnouncementRead,
     EventCreate,
     EventDetail,
     EventOrderRead,
@@ -209,6 +211,35 @@ def cancel_event(event: OwnedEvent, db: DbSession):
     return refund_service.cancel_event(db, event)
 
 
+@router.get(
+    "/{event_id}/announcements",
+    response_model=list[EventAnnouncementRead],
+    summary="List an event's organiser announcements",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def list_event_announcements(event: OwnedEvent, db: DbSession):
+    return event_service.list_event_announcements(db, event.id)
+
+
+@router.post(
+    "/{event_id}/announcements",
+    response_model=EventAnnouncementRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Send an in-app announcement to confirmed event registrants",
+    description=(
+        "Owning organiser only. Sends an in-app notification to each unique "
+        "account with a confirmed order. Does not send a bulk email."
+    ),
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, **BAD_REQUEST},
+)
+def send_event_announcement(
+    data: EventAnnouncementCreate, event: OwnedEvent, db: DbSession
+):
+    return event_service.send_event_announcement(
+        db, event, data.title, data.body
+    )
+
+
 @router.put(
     "/{event_id}/poster",
     response_model=EventRead,
@@ -235,6 +266,36 @@ async def upload_poster(
     data = await file.read(get_settings().media_max_upload_bytes + 1)
 
     return event_service.set_poster(db, event, data, file.content_type)
+
+
+@router.post(
+    "/{event_id}/gallery",
+    response_model=EventRead,
+    summary="Add an additional event gallery image",
+    dependencies=[upload_limit],
+    responses={**BAD_REQUEST, **UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, 503: {"description": "Image storage is not configured"}},
+)
+async def add_gallery_image(
+    event: OwnedEvent,
+    db: DbSession,
+    file: UploadFile = File(description="One additional gallery image"),
+):
+    data = await file.read(get_settings().media_max_upload_bytes + 1)
+    return event_service.add_gallery_image(db, event, data, file.content_type)
+
+
+@router.delete(
+    "/{event_id}/gallery/{image_index}",
+    response_model=EventRead,
+    summary="Remove an additional event gallery image",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def remove_gallery_image(
+    event: OwnedEvent,
+    image_index: int,
+    db: DbSession,
+):
+    return event_service.remove_gallery_image(db, event, image_index)
 
 
 @router.delete(

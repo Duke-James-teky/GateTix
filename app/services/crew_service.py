@@ -1,6 +1,7 @@
 
 from datetime import datetime, timezone
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,11 +53,23 @@ def invite_member(
     db: Session,
     event_id: int,
     actor: User,
-    user_id: int,
+    user_id: int | None,
     role: CrewRole,
+    email: str | None = None,
 ) -> EventTeamMember:
     event = _get_event(db, event_id)
     _require_event_owner(event, actor)
+
+    if user_id is None and email:
+        invitee = db.query(User).filter(
+            func.lower(User.email) == email.strip().lower()
+        ).first()
+        if invitee is None:
+            raise NotFoundError("No active GateTix account was found for that email")
+        user_id = invitee.id
+
+    if user_id is None:
+        raise ConflictError("Provide a GateTix user ID or account email")
 
     if user_id == actor.id:
         raise ConflictError(
@@ -301,3 +314,33 @@ def list_my_pending_invitations(
         .order_by(EventTeamMember.created_at.desc())
         .all()
     )
+
+
+
+def list_my_assignments(db: Session, actor: User) -> list[dict]:
+    """Return only events where the current user accepted a crew invitation."""
+    rows = (
+        db.query(EventTeamMember, Event, User)
+        .join(Event, Event.id == EventTeamMember.event_id)
+        .join(User, User.id == Event.organiser_id)
+        .filter(
+            EventTeamMember.user_id == actor.id,
+            EventTeamMember.status == "accepted",
+        )
+        .order_by(Event.starts_at.asc(), Event.id.asc())
+        .all()
+    )
+
+    return [
+        {
+            "event_id": event.id,
+            "event_title": event.title,
+            "starts_at": event.starts_at,
+            "ends_at": event.ends_at,
+            "venue": event.venue,
+            "city": event.city,
+            "organiser_name": organiser.name,
+            "role": member.role,
+        }
+        for member, event, organiser in rows
+    ]

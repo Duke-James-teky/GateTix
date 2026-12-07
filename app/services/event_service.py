@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import get_settings
 from app.core.exceptions import (
     AppError,
     BadRequestError,
@@ -11,8 +13,9 @@ from app.core.exceptions import (
 )
 from app.models.enums import EventStatus, OrderStatus
 from app.models.event import Event
-from app.models.growth import OrganiserFollow
+from app.models.growth import EventAnnouncement, OrganiserFollow
 from app.models.order import Order
+from app.models.payments import PaymentTransaction
 from app.models.ticket import Ticket
 from app.models.ticket_tier import TicketTier
 from app.models.user import User
@@ -22,7 +25,7 @@ from app.schemas.event import (
     EventOrderTicketRead,
     EventUpdate,
 )
-from app.services import media_service, notification_service
+from app.services import email_outbox, email_templates, media_service, notification_service
 from app.services.reservation_service import release_expired_reservations
 from app.utils.pagination import PageParams, paginate
 
@@ -108,6 +111,20 @@ def update_event(db: Session, event: Event, data: EventUpdate) -> Event:
                 "been sold or reserved"
             )
 
+    if (
+        "registration_fields" in updates
+        and updates["registration_fields"] != (locked_event.registration_fields or [])
+    ):
+        existing_order_id = db.scalar(
+            select(Order.id)
+            .where(Order.event_id == locked_event.id)
+            .limit(1)
+        )
+        if existing_order_id is not None:
+            raise ConflictError(
+                "The registration form cannot be changed after registrations or orders exist"
+            )
+
     # Compare date updates against stored values too.
     starts_at = updates.get("starts_at", locked_event.starts_at)
     ends_at = updates.get("ends_at", locked_event.ends_at)
@@ -142,6 +159,101 @@ def update_event(db: Session, event: Event, data: EventUpdate) -> Event:
     db.refresh(locked_event)
 
     return locked_event
+
+
+def list_event_announcements(
+    db: Session, event_id: int
+) -> list[EventAnnouncement]:
+    """List messages previously sent to an event's confirmed registrants."""
+    return list(
+        db.scalars(
+            select(EventAnnouncement)
+            .where(EventAnnouncement.event_id == event_id)
+            .order_by(EventAnnouncement.id.desc())
+        ).all()
+    )
+
+
+def send_event_announcement(
+    db: Session,
+    event: Event,
+    title: str,
+    body: str,
+) -> EventAnnouncement:
+    """Save an update and notify each unique account with a confirmed order."""
+    attendee_ids = list(
+        db.scalars(
+            select(Order.attendee_id)
+            .where(
+                Order.event_id == event.id,
+                Order.status == OrderStatus.PAID,
+            )
+            .distinct()
+            .order_by(Order.attendee_id)
+        ).all()
+    )
+    attendees = (
+        list(
+            db.scalars(
+                select(User).where(
+                    User.id.in_(attendee_ids),
+                    User.is_active.is_(True),
+                )
+            ).all()
+        )
+        if attendee_ids
+        else []
+    )
+    active_attendee_ids = [attendee.id for attendee in attendees]
+    email_attendees = [
+        attendee for attendee in attendees if attendee.event_email_updates
+    ]
+
+    announcement = EventAnnouncement(
+        event_id=event.id,
+        organiser_id=event.organiser_id,
+        title=title,
+        body=body,
+        recipient_count=0,
+        email_recipient_count=0,
+    )
+    db.add(announcement)
+    db.flush()
+
+    delivered = 0
+    for start in range(0, len(active_attendee_ids), 200):
+        delivered += notification_service.notify_many(
+            db,
+            active_attendee_ids[start:start + 200],
+            notification_type="event.announcement",
+            title=f"{event.title}: {title}",
+            body=body,
+            resource_type="event",
+            resource_id=event.id,
+        )
+
+    settings = get_settings()
+    preferences_url = f"{settings.frontend_base_url.rstrip('/')}/settings"
+    for attendee in email_attendees:
+        email_subject, email_body = email_templates.event_announcement(
+            attendee.name,
+            event.title,
+            title,
+            body,
+            preferences_url,
+        )
+        email_outbox.queue_email(
+            db,
+            recipient=attendee.email,
+            subject=email_subject,
+            body=email_body,
+        )
+
+    announcement.recipient_count = delivered
+    announcement.email_recipient_count = len(email_attendees)
+    db.commit()
+    db.refresh(announcement)
+    return announcement
 
 
 def publish_event(db: Session, event: Event) -> Event:
@@ -242,6 +354,84 @@ def set_poster(
     return locked
 
 
+def add_gallery_image(
+    db: Session,
+    event: Event,
+    data: bytes,
+    content_type: str | None,
+) -> Event:
+    """Append one additional image, up to the three-image gallery limit."""
+    locked = db.scalar(
+        select(Event)
+        .where(Event.id == event.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise NotFoundError("Event not found")
+    if len(locked.gallery_urls or []) >= 3:
+        raise ConflictError("An event can have no more than three additional images")
+
+    result = media_service.upload_image(
+        data,
+        content_type=content_type,
+        kind="events",
+        public_id=f"event-{event.id}-gallery-{uuid4().hex}",
+    )
+    urls = list(locked.gallery_urls or [])
+    public_ids = list(locked.gallery_public_ids or [])
+    urls.append(result["url"][:512])
+    public_ids.append(result["public_id"][:255])
+    locked.gallery_urls = urls
+    locked.gallery_public_ids = public_ids
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            media_service.delete_image(result["public_id"])
+        except AppError:
+            pass
+        raise
+
+    db.refresh(locked)
+    return locked
+
+
+def remove_gallery_image(
+    db: Session, event: Event, image_index: int
+) -> Event:
+    """Remove an additional gallery image by its zero-based position."""
+    locked = db.scalar(
+        select(Event)
+        .where(Event.id == event.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise NotFoundError("Event not found")
+
+    urls = list(locked.gallery_urls or [])
+    public_ids = list(locked.gallery_public_ids or [])
+    if image_index < 0 or image_index >= len(urls):
+        raise NotFoundError("Gallery image not found")
+
+    urls.pop(image_index)
+    previous = public_ids.pop(image_index) if image_index < len(public_ids) else None
+    locked.gallery_urls = urls
+    locked.gallery_public_ids = public_ids
+    db.commit()
+    db.refresh(locked)
+
+    if previous:
+        try:
+            media_service.delete_image(previous)
+        except AppError:
+            pass
+    return locked
+
+
 def remove_poster(db: Session, event: Event) -> Event:
     """Remove an event poster, from the database and from Cloudinary."""
     locked = db.scalar(
@@ -277,8 +467,18 @@ def get_public_event(db: Session, event_id: int) -> Event:
     """Return a published event with its tiers.
 
     Unlisted events are hidden from browsing but reachable by direct link.
-    Anything else looks like it does not exist.
+    Anything else looks like it does not exist. Check visibility before any
+    reservation-expiry work so anonymous requests for hidden events are read-only.
     """
+    visible_event_id = db.scalar(
+        select(Event.id).where(
+            Event.id == event_id,
+            Event.status == EventStatus.PUBLISHED,
+        )
+    )
+    if visible_event_id is None:
+        raise NotFoundError("Event not found")
+
     release_expired_reservations(db, event_id)
 
     event = db.scalar(
@@ -453,6 +653,20 @@ def list_event_orders(
         .options(selectinload(Order.tickets))
     ).all()
 
+    order_ids = {order.id for order in orders}
+    payments = (
+        db.scalars(
+            select(PaymentTransaction)
+            .where(PaymentTransaction.order_id.in_(order_ids))
+            .order_by(PaymentTransaction.id.desc())
+        ).all()
+        if order_ids
+        else []
+    )
+    latest_payment = {}
+    for payment in payments:
+        latest_payment.setdefault(payment.order_id, payment)
+
     user_ids = {order.attendee_id for order in orders}
     tier_ids = {order.tier_id for order in orders}
 
@@ -488,10 +702,29 @@ def list_event_orders(
                 tier_name=tier.name if tier is not None else "Ticket",
                 quantity=order.quantity,
                 total_minor=order.total_minor,
+                service_fee_minor=order.service_fee_minor,
+                processing_fee_minor=order.processing_fee_minor,
+                buyer_total_minor=order.buyer_total_minor,
                 currency=order.currency,
                 status=order.status,
+                payment_provider=(
+                    latest_payment[order.id].provider
+                    if order.id in latest_payment
+                    else None
+                ),
+                payment_reference=(
+                    latest_payment[order.id].reference
+                    if order.id in latest_payment
+                    else None
+                ),
+                payment_status=(
+                    latest_payment[order.id].status
+                    if order.id in latest_payment
+                    else None
+                ),
                 created_at=order.created_at,
                 paid_at=order.paid_at,
+                registration_answers=order.registration_answers or [],
                 tickets=[
                     EventOrderTicketRead.model_validate(ticket)
                     for ticket in order.tickets

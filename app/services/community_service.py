@@ -56,6 +56,46 @@ def get_community(db: Session, community_id: int) -> EventSeries:
     return community
 
 
+def get_viewable_community(
+    db: Session, community_id: int, user: User | None = None
+) -> EventSeries:
+    """Return a public community or a private one the user was invited to or joined."""
+    community = get_community(db, community_id)
+
+    if community.is_public:
+        return community
+
+    if user is not None and community.organiser_id == user.id:
+        return community
+
+    if user is not None:
+        membership_id = db.scalar(
+            select(CommunityMembership.id).where(
+                CommunityMembership.community_id == community.id,
+                CommunityMembership.user_id == user.id,
+                CommunityMembership.status.in_((ACTIVE_MEMBER, "invited")),
+            )
+        )
+        if membership_id is not None:
+            return community
+
+    # Keep private communities indistinguishable from missing communities.
+    raise NotFoundError("Community not found")
+
+
+def get_my_membership(
+    db: Session, community_id: int, user: User
+) -> CommunityMembership | None:
+    """Return only the signed-in user's membership, if one exists."""
+    get_viewable_community(db, community_id, user)
+    return db.scalar(
+        select(CommunityMembership).where(
+            CommunityMembership.community_id == community_id,
+            CommunityMembership.user_id == user.id,
+        )
+    )
+
+
 def _lock_community(db: Session, community_id: int) -> EventSeries:
     community = db.scalar(
         select(EventSeries)
@@ -173,6 +213,36 @@ def list_communities_i_joined(
     )
 
     return list(db.scalars(statement).all())
+
+
+def list_my_community_invitations(
+    db: Session, user: User
+) -> list[dict]:
+    """List community invitations addressed to the signed-in user."""
+    rows = db.execute(
+        select(CommunityMembership, EventSeries, User)
+        .join(EventSeries, EventSeries.id == CommunityMembership.community_id)
+        .join(User, User.id == EventSeries.organiser_id)
+        .where(
+            CommunityMembership.user_id == user.id,
+            CommunityMembership.status == "invited",
+        )
+        .order_by(CommunityMembership.created_at.desc(), CommunityMembership.id.desc())
+    ).all()
+
+    return [
+        {
+            "id": membership.id,
+            "community_id": community.id,
+            "community_title": community.title,
+            "community_description": community.description,
+            "community_image_url": community.image_url,
+            "organiser_name": organiser.name,
+            "role": membership.role,
+            "created_at": membership.created_at,
+        }
+        for membership, community, organiser in rows
+    ]
 
 
 def get_public_community(db: Session, community_id: int) -> EventSeries:
@@ -337,9 +407,10 @@ def list_members(
     db: Session,
     community_id: int,
     params: PageParams,
+    actor: User | None = None,
 ) -> dict:
-    """List active members of a public (or member-only) community."""
-    get_community(db, community_id)
+    """List active members after validating the caller can view the community."""
+    get_viewable_community(db, community_id, actor)
 
     query = (
         select(CommunityMembership)
@@ -582,9 +653,10 @@ def dissociate_event(
 
 
 def list_community_events(
-    db: Session, community_id: int
+    db: Session, community_id: int, actor: User | None = None
 ) -> list[Event]:
-    """List the events associated with a community, soonest first."""
+    """List the events associated with a viewable community, soonest first."""
+    get_viewable_community(db, community_id, actor)
     return list(
         db.scalars(
             select(Event)
@@ -646,12 +718,9 @@ def publish_announcement(
 
 
 def list_community_announcements(
-    db: Session, community_id: int
+    db: Session, community_id: int, actor: User | None = None
 ) -> list[CommunityAnnouncement]:
-    community = get_community(db, community_id)
-
-    if not community.is_public:
-        raise NotFoundError("Community not found")
+    get_viewable_community(db, community_id, actor)
 
     statement = (
         select(CommunityAnnouncement)

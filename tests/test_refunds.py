@@ -131,8 +131,13 @@ def test_refunded_seats_can_be_bought_again(
 
 
 def test_cancelling_an_event_refunds_paid_orders_and_releases_unpaid_reservations(
-    client, db, auth, make_user, make_event, make_tier, organiser
+    client, db, auth, make_user, make_event, make_tier, organiser, monkeypatch
 ):
+    promoted_tiers = []
+    monkeypatch.setattr(
+        "app.services.waitlist_service.promote_waiters",
+        lambda db, tier_id: promoted_tiers.append(tier_id),
+    )
     event = make_event(organiser)
     tier = make_tier(event, quantity=10)
     paying, waiting = make_user(), make_user()
@@ -150,6 +155,7 @@ def test_cancelling_an_event_refunds_paid_orders_and_releases_unpaid_reservation
     assert (tier.sold, tier.reserved) == (0, 0)
     assert client.get(f"{API}/events/{event.id}").status_code == 404
     assert reserve(client, auth(waiting), tier.id).status_code == 404
+    assert promoted_tiers == []
 
 
 def test_only_the_owning_organiser_can_cancel_an_event(

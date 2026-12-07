@@ -19,6 +19,8 @@ class TierCreate(BaseModel):
         max_length=100,
         examples=["VIP"],
     )
+    description: str = Field(default="", max_length=500)
+    benefits: list[str] = Field(default_factory=list, max_length=12)
 
     price_minor: int = Field(
         ge=0,
@@ -77,6 +79,8 @@ class TierUpdate(BaseModel):
         max_length=100,
         examples=["VIP Plus"],
     )
+    description: str | None = Field(default=None, max_length=500)
+    benefits: list[str] | None = Field(default=None, max_length=12)
 
     price_minor: int | None = Field(
         default=None,
@@ -133,6 +137,8 @@ class TierRead(BaseModel):
     id: int = Field(examples=[1])
     event_id: int = Field(examples=[3])
     name: str = Field(examples=["VIP"])
+    description: str = ""
+    benefits: list[str] = Field(default_factory=list)
 
     price_minor: int = Field(
         description="Ticket price in the event currency's minor unit.",

@@ -89,6 +89,28 @@ def reservation_confirmed(
     )
 
 
+def registration_confirmed(
+    name: str,
+    event_title: str,
+    quantity: int,
+    codes: list[str],
+    tickets_url: str,
+) -> tuple[str, str]:
+    """Confirm a free registration and deliver the codes shown on its QR passes."""
+    ticket_lines = "\n".join(f"  - {code}" for code in codes)
+    return (
+        f"Your registration for {event_title} is confirmed",
+        f"Hello {name},\n\n"
+        f"Your free registration for {event_title} is confirmed. "
+        f"We have prepared {quantity} digital admission pass(es) for you.\n\n"
+        "Your manual admission code(s):\n"
+        f"{ticket_lines}\n\n"
+        "Each code belongs to one ticket and matches the QR code on that pass. "
+        "Each ticket can only be used once.\n\n"
+        f"View your digital passes: {tickets_url}" + SIGNATURE,
+    )
+
+
 def payment_confirmed(
     name: str,
     event_title: str,
@@ -191,6 +213,25 @@ def crew_invitation(
         f"{inviter} invited you to join the crew for {event_title} as "
         f"{role}.\n\n"
         "Open your GateTix invitations to accept or decline." + SIGNATURE,
+    )
+
+
+def event_announcement(
+    name: str,
+    event_title: str,
+    title: str,
+    body: str,
+    preferences_url: str,
+) -> tuple[str, str]:
+    """Email an event update to a registered attendee who opted in."""
+    return (
+        f"{event_title}: {title}",
+        f"Hello {name},\n\n"
+        f"An organiser has shared an update for {event_title}.\n\n"
+        f"{title}\n\n{body}\n\n"
+        "You are receiving this because you opted in to event update emails "
+        "and registered for this event. You can change this preference at any time: "
+        f"{preferences_url}" + SIGNATURE,
     )
 
 

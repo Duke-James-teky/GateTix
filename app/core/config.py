@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlparse
 
-from pydantic import field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,14 +42,12 @@ class Settings(BaseSettings):
     offline_scan_batch_limit: int = 500
 
     # Frontend
-    frontend_base_url: str = "http://localhost:5173"
+    # Safe hosted default. Local development overrides this in .env.
+    frontend_base_url: str = "https://gatetix-frontend.pages.dev"
     # The deployed Cloudflare Pages origin is allowed by default, because the
     # deployed frontend is what the API serves in production. See cors_origins
     # for the full, de-duplicated list.
-    cors_allowed_origins: str = (
-        "http://localhost:5173,http://127.0.0.1:5173,"
-        "https://gatetix-frontend.pages.dev"
-    )
+    cors_allowed_origins: str = "https://gatetix-frontend.pages.dev"
 
     # Email configuration
     mail_username: str | None = None
@@ -79,6 +77,12 @@ class Settings(BaseSettings):
     paystack_timeout: int = 20
     payment_callback_path: str = "/payment/callback"
 
+    # Checkout fees are configured in basis points (100 bps = 1%). Defaults
+    # remain zero until GateTix publishes its fee schedule and provider charges.
+    gatetix_service_fee_bps: int = Field(default=0, ge=0, le=10000)
+    payment_processing_fee_bps: int = Field(default=0, ge=0, le=10000)
+    payment_processing_fee_fixed_minor: int = Field(default=0, ge=0)
+
     # AI provider (provider-independent). "disabled" is the default: no paid
     # AI service is called until an operator configures one.
     ai_provider: str = "disabled"
@@ -104,7 +108,57 @@ class Settings(BaseSettings):
         env_file=".env",
         extra="ignore",
         case_sensitive=False,
+        validate_default=True,
     )
+
+    @field_validator("environment")
+    @classmethod
+    def validate_environment(cls, value: str) -> str:
+        """Accept only explicit deployment environments; never infer a typo."""
+        normalized = value.strip().lower()
+        if normalized not in {"development", "test", "production"}:
+            raise ValueError(
+                "ENVIRONMENT must be development, test, or production."
+            )
+        return normalized
+
+    @field_validator("frontend_base_url")
+    @classmethod
+    def validate_frontend_base_url(cls, value: str, info: ValidationInfo) -> str:
+        """Require HTTPS and a non-local frontend host in production."""
+        normalized = value.strip().rstrip("/")
+        parsed = urlparse(normalized)
+        if not parsed.scheme or not parsed.hostname:
+            raise ValueError("FRONTEND_BASE_URL must be a valid absolute URL.")
+
+        environment = str(info.data.get("environment", "production"))
+        host = parsed.hostname.lower()
+        is_local = host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
+        if environment == "production" and (parsed.scheme.lower() != "https" or is_local):
+            raise ValueError(
+                "Production FRONTEND_BASE_URL must use HTTPS and must not point to localhost."
+            )
+        return normalized
+
+    @field_validator("secret_key")
+    @classmethod
+    def require_strong_production_secret(
+        cls, value: str, info: ValidationInfo
+    ) -> str:
+        """Refuse weak JWT signing secrets in production."""
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("SECRET_KEY must not be empty.")
+
+        environment = str(info.data.get("environment", "production"))
+        placeholders = {"change-me", "changeme", "secret", "password", "your-secret-key"}
+        if environment == "production" and (
+            len(normalized) < 32 or normalized.lower() in placeholders
+        ):
+            raise ValueError(
+                "Production SECRET_KEY must be at least 32 characters and must not be a placeholder."
+            )
+        return normalized
 
     @field_validator("database_url", "test_database_url")
     @classmethod
@@ -121,13 +175,31 @@ class Settings(BaseSettings):
 
     @field_validator("cors_allowed_origins")
     @classmethod
-    def reject_wildcard_cors(cls, value: str) -> str:
+    def validate_cors_origins(cls, value: str, info: ValidationInfo) -> str:
         origins = [origin.strip() for origin in value.split(",") if origin.strip()]
         if "*" in origins:
             raise ValueError(
                 "CORS_ALLOWED_ORIGINS must list explicit origins; wildcard "
                 "origins are not allowed when credentials are enabled."
             )
+
+        environment = str(info.data.get("environment", "production"))
+        for origin in origins:
+            parsed = urlparse(origin)
+            if (
+                not parsed.scheme
+                or not parsed.netloc
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError(
+                    "Every CORS_ALLOWED_ORIGINS entry must be an origin without a path, query, or fragment."
+                )
+            if environment == "production" and parsed.scheme.lower() != "https":
+                raise ValueError(
+                    "Production CORS_ALLOWED_ORIGINS entries must all use HTTPS."
+                )
         return value
 
     @field_validator("ai_provider")
@@ -168,9 +240,14 @@ class Settings(BaseSettings):
 
     @field_validator("payment_mode")
     @classmethod
-    def check_payment_mode(cls, value: str) -> str:
-        """Only simulated and Paystack test mode are supported."""
+    def check_payment_mode(cls, value: str, info: ValidationInfo) -> str:
+        """Allow fake checkout only in development/test environments."""
         mode = value.strip().lower()
+        environment = str(info.data.get("environment", "production")).lower()
+        if mode == "simulated" and environment not in {"development", "test"}:
+            raise ValueError(
+                "PAYMENT_MODE=simulated is only allowed in development or test."
+            )
 
         if mode == "live":
             raise ValueError(
@@ -208,6 +285,10 @@ class Settings(BaseSettings):
             if not value:
                 return
             origin = value.strip().rstrip("/")
+            host = (urlparse(origin).hostname or "").lower()
+            is_local = host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
+            if self.environment.strip().lower() == "production" and is_local:
+                return
             if origin and origin not in origins:
                 origins.append(origin)
 

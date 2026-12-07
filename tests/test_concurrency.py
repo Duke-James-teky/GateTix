@@ -138,6 +138,7 @@ def test_two_gate_staff_scanning_the_same_ticket_cannot_both_get_valid(
         event_id=event.id,
         quantity=1,
         total_minor=tier.price_minor,
+        buyer_total_minor=tier.price_minor,
         currency=event.currency,
         status=OrderStatus.PAID,
     )

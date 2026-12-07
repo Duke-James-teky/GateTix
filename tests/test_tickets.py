@@ -41,6 +41,46 @@ def test_my_tickets_lists_only_my_tickets_with_their_codes(
     assert my_codes.isdisjoint({ticket["code"] for ticket in their_order["tickets"]})
 
 
+def test_each_ticket_uses_its_own_registration_holder_name(
+    client, db, auth, make_user, make_event, make_tier, organiser
+):
+    event = make_event(
+        organiser,
+        registration_fields=[
+            {
+                "id": "full_name",
+                "label": "Full name",
+                "type": "short_text",
+                "required": True,
+                "options": [],
+            }
+        ],
+    )
+    tier = make_tier(event, quantity=10)
+    buyer = make_user(name="Account Owner")
+    response = client.post(
+        f"{API}/orders",
+        json={
+            "tier_id": tier.id,
+            "quantity": 2,
+            "registration_answers": [
+                {"full_name": "Alex Example"},
+                {"full_name": "Jamie Example"},
+            ],
+        },
+        headers=auth(buyer),
+    )
+    assert response.status_code == 201
+    order_id = response.json()["id"]
+    assert client.post(
+        f"{API}/orders/{order_id}/pay", headers=auth(buyer)
+    ).status_code == 200
+
+    tickets = client.get(f"{API}/tickets", headers=auth(buyer)).json()["items"]
+    by_code = {ticket["code"]: ticket["holder_name"] for ticket in tickets}
+    assert sorted(by_code.values()) == ["Alex Example", "Jamie Example"]
+
+
 def test_my_orders_are_paginated_newest_first(
     client, auth, make_user, make_event, make_tier, organiser
 ):
@@ -60,12 +100,17 @@ def test_my_orders_are_paginated_newest_first(
     assert len(second_page["items"]) == 1
 
 
-def test_order_and_ticket_lists_need_a_buyer_login(client, auth, make_user):
+def test_order_and_ticket_lists_allow_admin_read_only_access(
+    client, auth, make_user
+):
     admin = make_user(UserRole.ADMIN)
 
     for path in ("orders", "tickets"):
         assert client.get(f"{API}/{path}").status_code == 401
-        assert client.get(f"{API}/{path}", headers=auth(admin)).status_code == 403
+
+        response = client.get(f"{API}/{path}", headers=auth(admin))
+        assert response.status_code == 200
+        assert "items" in response.json()
 
 
 def test_lists_reject_a_page_size_above_the_maximum(client, auth, make_user):

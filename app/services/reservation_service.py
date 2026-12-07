@@ -1,5 +1,7 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+import math
+import re
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -15,6 +17,8 @@ from app.models.growth import PromoterAttribution, PromoterLink, PromoterProfile
 from app.models.enums import ApplicationStatus
 from app.models.user import User
 from app.schemas.order import OrderCreate
+from app.services import email_templates, notification_service
+from app.services.fee_service import calculate_checkout_fees
 from app.services.ticket_service import issue_tickets
 
 settings = get_settings()
@@ -55,6 +59,98 @@ def _resolve_promoter_link(
         raise BadRequestError("This promoter is not currently approved")
 
     return link
+
+
+def _validate_registration_answers(
+    fields: list[dict], answers: list[dict], quantity: int
+) -> list[dict]:
+    """Validate one custom registration response for every purchased ticket."""
+    if not fields:
+        if answers:
+            raise BadRequestError("This event does not request custom registration answers")
+        return []
+
+    if len(answers) != quantity:
+        raise BadRequestError(
+            f"Provide registration details for each of the {quantity} tickets"
+        )
+
+    field_ids = {field["id"] for field in fields}
+    cleaned_answers: list[dict] = []
+
+    for attendee_index, answer in enumerate(answers, start=1):
+        if not isinstance(answer, dict):
+            raise BadRequestError(
+                f"Registration details for ticket {attendee_index} are invalid"
+            )
+        if set(answer) - field_ids:
+            raise BadRequestError("Registration details contain an unknown field")
+
+        cleaned: dict = {}
+        for field in fields:
+            field_id = field["id"]
+            field_type = field["type"]
+            label = field["label"]
+            value = answer.get(field_id)
+            empty = value is None or value == "" or value == []
+
+            if field.get("required") and empty:
+                raise BadRequestError(
+                    f"{label} is required for ticket {attendee_index}"
+                )
+            if empty:
+                continue
+
+            if field_type in (
+                "short_text", "long_text", "email", "phone", "date", "dropdown"
+            ):
+                if not isinstance(value, str):
+                    raise BadRequestError(f"{label} must be entered as text")
+                value = value.strip()
+
+                if field_type == "short_text" and len(value) > 200:
+                    raise BadRequestError(f"{label} must be 200 characters or fewer")
+                if field_type == "long_text" and len(value) > 2000:
+                    raise BadRequestError(f"{label} must be 2000 characters or fewer")
+                if field_type == "email" and not re.fullmatch(
+                    r"[^\s@]+@[^\s@]+\.[^\s@]+", value
+                ):
+                    raise BadRequestError(f"Enter a valid email for {label}")
+                if field_type == "phone" and (
+                    len(value) < 7
+                    or len(value) > 30
+                    or not re.fullmatch(r"[+0-9() .-]+", value)
+                ):
+                    raise BadRequestError(f"Enter a valid phone number for {label}")
+                if field_type == "date":
+                    try:
+                        date.fromisoformat(value)
+                    except ValueError:
+                        raise BadRequestError(f"Enter a valid date for {label}") from None
+                if field_type == "dropdown" and value not in field.get("options", []):
+                    raise BadRequestError(f"Choose a valid option for {label}")
+
+            elif field_type == "number":
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise BadRequestError(f"{label} must be a number")
+                if not math.isfinite(float(value)):
+                    raise BadRequestError(f"{label} must be a valid number")
+
+            elif field_type == "multiple_choice":
+                if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+                    raise BadRequestError(f"Select valid choices for {label}")
+                options = field.get("options", [])
+                if len(value) != len(set(value)) or not set(value).issubset(set(options)):
+                    raise BadRequestError(f"Choose valid options for {label}")
+
+            else:
+                raise BadRequestError(f"Unsupported registration field: {label}")
+
+            cleaned[field_id] = value
+
+        cleaned_answers.append(cleaned)
+
+    return cleaned_answers
 
 
 def release_expired_reservations(db: Session, event_id: int) -> int:
@@ -120,6 +216,18 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
 
     event_id = tier.event_id
 
+    # Check public visibility before cleanup. An authenticated user who knows
+    # a draft event's tier ID must not be able to trigger reservation or
+    # waitlist side effects for an event that is not on sale.
+    visible_event_id = db.scalar(
+        select(Event.id).where(
+            Event.id == event_id,
+            Event.status == EventStatus.PUBLISHED,
+        )
+    )
+    if visible_event_id is None:
+        raise NotFoundError("Event not found")
+
     # Release expired reservations before acquiring the event lock because
     # this operation may commit the current database transaction.
     release_expired_reservations(db, event_id)
@@ -162,6 +270,11 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
     promoter_link = _resolve_promoter_link(
         db, event.id, attendee, data.referral_code
     )
+    registration_answers = _validate_registration_answers(
+        event.registration_fields or [],
+        data.registration_answers,
+        data.quantity,
+    )
 
     now = datetime.now(timezone.utc)
 
@@ -188,6 +301,8 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
         raise ConflictError(f"Only {_tickets(available)} left")
 
     is_free = tier.price_minor == 0
+    subtotal_minor = tier.price_minor * data.quantity
+    checkout_fees = calculate_checkout_fees(subtotal_minor)
 
     if is_free:
         # Free tiers skip payment and issue tickets immediately.
@@ -198,7 +313,11 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
             tier_id=tier.id,
             event_id=event.id,
             quantity=data.quantity,
+            registration_answers=registration_answers,
             total_minor=0,
+            service_fee_minor=0,
+            processing_fee_minor=0,
+            buyer_total_minor=0,
             currency=event.currency,
             status=OrderStatus.PAID,
         )
@@ -211,7 +330,11 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
             tier_id=tier.id,
             event_id=event.id,
             quantity=data.quantity,
-            total_minor=tier.price_minor * data.quantity,
+            registration_answers=registration_answers,
+            total_minor=subtotal_minor,
+            service_fee_minor=checkout_fees.service_fee_minor,
+            processing_fee_minor=checkout_fees.processing_fee_minor,
+            buyer_total_minor=checkout_fees.buyer_total_minor,
             currency=event.currency,
             status=OrderStatus.PENDING,
             expires_at=now + timedelta(
@@ -234,7 +357,26 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
             )
 
         if is_free:
-            issue_tickets(db, order)
+            issued_tickets = issue_tickets(db, order)
+            notification_service.notify(
+                db,
+                user_id=attendee.id,
+                notification_type="registration.confirmed",
+                title=f"Your registration for {event.title} is confirmed",
+                body=(
+                    f"Your free registration for {event.title} is confirmed. "
+                    f"{len(issued_tickets)} admission pass(es) are ready in My Tickets."
+                ),
+                resource_type="order",
+                resource_id=order.id,
+                email=email_templates.registration_confirmed(
+                    attendee.name,
+                    event.title,
+                    len(issued_tickets),
+                    [ticket.code for ticket in issued_tickets],
+                    f"{settings.frontend_base_url.rstrip('/')}/my-tickets",
+                ),
+            )
 
         db.commit()
 

@@ -270,3 +270,135 @@ def test_event_invitation_is_rejected_for_non_attendee(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Invitations can only be sent to attendees"
+
+def test_private_community_owner_can_view_and_manage_workspace_data(
+    client, auth, make_user
+):
+    organiser = make_user(UserRole.ORGANISER)
+    headers = auth(organiser)
+    created = client.post(
+        f"{API}/communities",
+        json={
+            "title": "Owner Private Community",
+            "description": "Only the owner and invited members can view this.",
+            "is_public": False,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    community_id = created.json()["id"]
+
+    detail = client.get(f"{API}/communities/{community_id}", headers=headers)
+    members = client.get(f"{API}/communities/{community_id}/members", headers=headers)
+    events = client.get(f"{API}/communities/{community_id}/events", headers=headers)
+    announcements = client.get(
+        f"{API}/communities/{community_id}/announcements", headers=headers
+    )
+
+    assert detail.status_code == 200
+    assert detail.json()["title"] == "Owner Private Community"
+    assert members.status_code == 200
+    assert events.status_code == 200
+    assert announcements.status_code == 200
+
+
+def test_private_community_is_hidden_from_anonymous_and_uninvited_users(
+    client, auth, make_user
+):
+    organiser = make_user(UserRole.ORGANISER)
+    outsider = make_user()
+    created = client.post(
+        f"{API}/communities",
+        json={
+            "title": "Hidden Community",
+            "description": "Not public.",
+            "is_public": False,
+        },
+        headers=auth(organiser),
+    )
+    community_id = created.json()["id"]
+
+    urls = [
+        f"{API}/communities/{community_id}",
+        f"{API}/communities/{community_id}/members",
+        f"{API}/communities/{community_id}/events",
+        f"{API}/communities/{community_id}/announcements",
+    ]
+    for url in urls:
+        assert client.get(url).status_code == 404
+        assert client.get(url, headers=auth(outsider)).status_code == 404
+
+
+def test_invited_member_can_view_private_community_and_accept_invitation(
+    client, auth, make_user
+):
+    organiser = make_user(UserRole.ORGANISER)
+    attendee = make_user()
+    organiser_headers = auth(organiser)
+    created = client.post(
+        f"{API}/communities",
+        json={
+            "title": "Invite Only Community",
+            "description": "Members join by invitation.",
+            "is_public": False,
+        },
+        headers=organiser_headers,
+    )
+    community_id = created.json()["id"]
+
+    invited = client.post(
+        f"{API}/communities/{community_id}/members",
+        json={"user_id": attendee.id, "role": "member"},
+        headers=organiser_headers,
+    )
+    assert invited.status_code == 201
+    attendee_headers = auth(attendee)
+
+    detail = client.get(
+        f"{API}/communities/{community_id}", headers=attendee_headers
+    )
+    membership = client.get(
+        f"{API}/communities/{community_id}/membership", headers=attendee_headers
+    )
+    assert detail.status_code == 200
+    assert membership.status_code == 200
+    assert membership.json()["status"] == "invited"
+
+    accepted = client.post(
+        f"{API}/communities/{community_id}/accept", headers=attendee_headers
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "active"
+
+    joined = client.get(f"{API}/my/joined", headers=attendee_headers)
+    assert joined.status_code == 200
+    assert any(item["id"] == community_id for item in joined.json())
+
+
+
+def test_user_can_list_their_pending_community_invitations(
+    client, auth, make_user
+):
+    organiser = make_user(UserRole.ORGANISER)
+    attendee = make_user()
+    created = create_community(client, auth(organiser), "Bonny Learners")
+    community_id = created.json()["id"]
+
+    invitation = client.post(
+        f"{API}/communities/{community_id}/members",
+        json={"user_id": attendee.id, "role": "member"},
+        headers=auth(organiser),
+    )
+    assert invitation.status_code == 201
+
+    inbox = client.get(
+        f"{API}/my/community-invitations",
+        headers=auth(attendee),
+    )
+    assert inbox.status_code == 200
+    assert len(inbox.json()) == 1
+    assert inbox.json()[0]["community_id"] == community_id
+    assert inbox.json()[0]["community_title"] == "Bonny Learners"
+    assert inbox.json()[0]["organiser_name"] == organiser.name
+
+    assert client.get(f"{API}/my/community-invitations").status_code == 401

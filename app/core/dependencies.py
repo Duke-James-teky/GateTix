@@ -109,11 +109,17 @@ def require_roles(*allowed_roles: UserRole) -> Callable[..., User]:
 
 require_attendee = require_roles(UserRole.ATTENDEE)
 require_buyer = require_roles(UserRole.ATTENDEE, UserRole.ORGANISER)
+require_dashboard_viewer = require_roles(
+    UserRole.ATTENDEE,
+    UserRole.ORGANISER,
+    UserRole.ADMIN,
+)
 require_organiser = require_roles(UserRole.ORGANISER)
 require_admin = require_roles(UserRole.ADMIN)
 
 AttendeeUser = Annotated[User, Depends(require_attendee)]
 BuyerUser = Annotated[User, Depends(require_buyer)]
+DashboardViewerUser = Annotated[User, Depends(require_dashboard_viewer)]
 OrganiserUser = Annotated[User, Depends(require_organiser)]
 AdminUser = Annotated[User, Depends(require_admin)]
 

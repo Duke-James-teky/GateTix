@@ -13,7 +13,7 @@ conflict instead.
 import hashlib
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,18 +22,21 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import (
+    BadRequestError,
     ConflictError,
     ForbiddenError,
     NotFoundError,
     UnauthorizedError,
 )
-from app.models.enums import TicketStatus
+from app.models.enums import EventStatus, TicketStatus
 from app.models.event import Event
 from app.models.growth import CheckinDevice, OfflineScan
 from app.models.order import Order
+from app.models.payments import RefundRequest
 from app.models.ticket import Ticket
 from app.models.user import User
 from app.schemas.device import DeviceCreate, OfflineSyncRequest
+from app.services.checkin_service import _checkin_window
 from app.utils.pagination import PageParams, paginate
 
 
@@ -154,9 +157,22 @@ def sync_offline_scans(
     if device.user_id != actor.id:
         raise ForbiddenError("This check-in device belongs to another user")
 
+    # Match online check-in: unpublishing hides the event from new buyers but
+    # does not invalidate existing passes. Suspended/cancelled events are blocked.
+    if event.status not in (EventStatus.PUBLISHED, EventStatus.DRAFT):
+        raise ConflictError(
+            "Offline check-in is unavailable for suspended or cancelled events"
+        )
+
     limit = max(1, get_settings().offline_scan_batch_limit)
-    scans = data.scans[:limit]
+    if len(data.scans) > limit:
+        raise BadRequestError(
+            f"This device can sync at most {limit} scans per batch"
+        )
+
+    scans = data.scans
     now = _now()
+    opens_at, closes_at = _checkin_window(event)
 
     summary = {
         "total": len(scans),
@@ -190,6 +206,9 @@ def sync_offline_scans(
             summary["already_synced"] += 1
             continue
 
+        # Lock the order row shared with the refund service. This prevents
+        # an offline scan from racing a refund request between eligibility
+        # checks and the atomic ticket update.
         ticket = db.scalar(
             select(Ticket)
             .join(Order, Ticket.order_id == Order.id)
@@ -197,29 +216,50 @@ def sync_offline_scans(
                 Ticket.code == item.code,
                 Order.event_id == event.id,
             )
+            .with_for_update(of=Order)
         )
 
         result = "invalid"
         ticket_id = None
 
-        if ticket is not None:
-            ticket_id = ticket.id
+        # The device timestamp must be inside the event check-in window and
+        # cannot be materially ahead of server time. Offline sync necessarily
+        # trusts the registered device's clock within this bounded window.
+        scanned_at = item.scanned_at.astimezone(timezone.utc)
+        timestamp_is_valid = (
+            opens_at <= scanned_at <= closes_at
+            and scanned_at <= now + timedelta(minutes=5)
+        )
 
-            claimed = db.scalar(
-                update(Ticket)
+        if ticket is not None and timestamp_is_valid:
+            ticket_id = ticket.id
+            refund_pending = db.scalar(
+                select(RefundRequest.id)
                 .where(
-                    Ticket.id == ticket.id,
-                    Ticket.status == TicketStatus.VALID,
+                    RefundRequest.order_id == ticket.order_id,
+                    RefundRequest.status.in_(("pending", "approved", "processing")),
                 )
-                .values(
-                    status=TicketStatus.USED,
-                    checked_in_at=item.scanned_at,
-                )
-                .returning(Ticket.id)
-                .execution_options(synchronize_session=False)
+                .limit(1)
             )
 
-            result = "accepted" if claimed is not None else "conflict"
+            if refund_pending is not None:
+                result = "conflict"
+            else:
+                claimed = db.scalar(
+                    update(Ticket)
+                    .where(
+                        Ticket.id == ticket.id,
+                        Ticket.status == TicketStatus.VALID,
+                    )
+                    .values(
+                        status=TicketStatus.USED,
+                        checked_in_at=item.scanned_at,
+                    )
+                    .returning(Ticket.id)
+                    .execution_options(synchronize_session=False)
+                )
+
+                result = "accepted" if claimed is not None else "conflict"
 
         db.execute(
             update(OfflineScan)

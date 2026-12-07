@@ -1,11 +1,12 @@
 
 from datetime import datetime, timezone
+import re
 
-from fastapi import APIRouter, Cookie, Response, status
+from fastapi import APIRouter, Cookie, Request, Response, status
 
 from app.core.config import get_settings
 from app.core.dependencies import CurrentUser, DbSession
-from app.core.exceptions import BadRequestError, UnauthorizedError
+from app.core.exceptions import BadRequestError, ForbiddenError, UnauthorizedError
 from app.core.rate_limit import (
     auth_email_limit,
     auth_login_limit,
@@ -47,6 +48,27 @@ REFRESH_COOKIE_NAME = "gatetix_refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 
 
+def validate_cookie_request_origin(request: Request) -> None:
+    """Reject cross-site browser requests that could use the refresh cookie."""
+    origin = request.headers.get("origin")
+    fetch_site = request.headers.get("sec-fetch-site", "").lower()
+
+    if origin is None:
+        if fetch_site == "cross-site":
+            raise ForbiddenError("Cross-site refresh requests are not allowed.")
+        return
+
+    normalized_origin = origin.rstrip("/")
+    allowed_origins = {item.rstrip("/") for item in settings.cors_origins}
+    preview_pattern = settings.cors_origin_regex
+    is_allowed_preview = bool(
+        preview_pattern and re.fullmatch(preview_pattern, normalized_origin)
+    )
+
+    if normalized_origin not in allowed_origins and not is_allowed_preview:
+        raise ForbiddenError("This browser origin is not allowed to use the refresh session.")
+
+
 def set_refresh_cookie(
     response: Response,
     refresh_token: str,
@@ -68,7 +90,7 @@ def set_refresh_cookie(
         value=refresh_token,
         httponly=True,
         secure=settings.environment.lower() == "production",
-        samesite="lax",
+        samesite=("none" if settings.environment.lower() == "production" else "lax"),
         max_age=max_age,
         path=REFRESH_COOKIE_PATH,
     )
@@ -82,7 +104,7 @@ def clear_refresh_cookie(response: Response) -> None:
         path=REFRESH_COOKIE_PATH,
         httponly=True,
         secure=settings.environment.lower() == "production",
-        samesite="lax",
+        samesite=("none" if settings.environment.lower() == "production" else "lax"),
     )
 
 
@@ -253,6 +275,7 @@ def login(
     },
 )
 def refresh(
+    request: Request,
     response: Response,
     db: DbSession,
     refresh_token: str | None = Cookie(
@@ -260,6 +283,8 @@ def refresh(
         alias=REFRESH_COOKIE_NAME,
     ),
 ):
+    validate_cookie_request_origin(request)
+
     if not refresh_token:
         raise UnauthorizedError("Refresh token is missing")
 
@@ -283,6 +308,7 @@ def refresh(
     summary="Log out of the current session",
 )
 def logout(
+    request: Request,
     response: Response,
     db: DbSession,
     refresh_token: str | None = Cookie(
@@ -290,6 +316,8 @@ def logout(
         alias=REFRESH_COOKIE_NAME,
     ),
 ):
+    validate_cookie_request_origin(request)
+
     if refresh_token:
         revoke_session(db, refresh_token)
 

@@ -54,6 +54,7 @@ def _revenue_rows(db: Session, event_ids: list[int]) -> dict[int, dict[str, int]
         .where(
             Order.event_id.in_(event_ids),
             Order.status == OrderStatus.PAID,
+            Order.total_minor > 0,
         )
         .group_by(Order.event_id, Order.currency)
     ).all()
@@ -76,6 +77,7 @@ def _order_rows(db: Session, event_ids: list[int]):
             Order.event_id,
             Order.currency,
             Order.status,
+            Order.total_minor,
             func.count(Order.id),
             func.coalesce(func.sum(Order.quantity), 0),
         )
@@ -83,16 +85,24 @@ def _order_rows(db: Session, event_ids: list[int]):
             Order.event_id.in_(event_ids),
             Order.status.in_([OrderStatus.PAID, OrderStatus.REFUNDED]),
         )
-        .group_by(Order.event_id, Order.currency, Order.status)
+        .group_by(
+            Order.event_id,
+            Order.currency,
+            Order.status,
+            Order.total_minor,
+        )
     ).all()
 
     totals: dict[int, dict] = {}
 
-    for event_id, currency, status, order_count, quantity in rows:
+    for event_id, currency, status, total_minor, order_count, quantity in rows:
         bucket = totals.setdefault(
             event_id,
             {
                 "paid_orders": 0,
+                "free_registration_orders": 0,
+                "paid_tickets_sold": 0,
+                "free_registrations": 0,
                 "refunded_orders": 0,
                 "tickets_sold": 0,
                 "refunded_tickets": 0,
@@ -102,11 +112,15 @@ def _order_rows(db: Session, event_ids: list[int]):
         )
 
         if status == OrderStatus.PAID:
-            bucket["paid_orders"] += int(order_count)
+            # A zero-total completed order represents free registrations, not
+            # paid sales. Keep both quantities explicit in every report.
             bucket["tickets_sold"] += int(quantity)
-            bucket["revenue"][str(currency)] = (
-                bucket["revenue"].get(str(currency), 0)
-            )
+            if int(total_minor or 0) == 0:
+                bucket["free_registration_orders"] += int(order_count)
+                bucket["free_registrations"] += int(quantity)
+            else:
+                bucket["paid_orders"] += int(order_count)
+                bucket["paid_tickets_sold"] += int(quantity)
         else:
             bucket["refunded_orders"] += int(order_count)
             bucket["refunded_tickets"] += int(quantity)
@@ -190,6 +204,7 @@ def organiser_insights(
             .where(
                 Order.event_id.in_(event_ids),
                 Order.status == OrderStatus.PAID,
+                Order.total_minor > 0,
             )
             .group_by(Order.tier_id, Order.currency)
         ).all()
@@ -207,6 +222,13 @@ def organiser_insights(
     refunded_orders = sum(bucket["refunded_orders"] for bucket in orders.values())
     refunded_tickets = sum(bucket["refunded_tickets"] for bucket in orders.values())
     paid_orders = sum(bucket["paid_orders"] for bucket in orders.values())
+    paid_tickets_sold = sum(bucket["paid_tickets_sold"] for bucket in orders.values())
+    free_registration_orders = sum(
+        bucket["free_registration_orders"] for bucket in orders.values()
+    )
+    free_registrations = sum(
+        bucket["free_registrations"] for bucket in orders.values()
+    )
 
     referrals = _referral_performance(db, event_ids)
 
@@ -219,6 +241,9 @@ def organiser_insights(
             published_events=published,
             draft_events=draft,
             paid_orders=paid_orders,
+            paid_tickets_sold=paid_tickets_sold,
+            free_registration_orders=free_registration_orders,
+            free_registrations=free_registrations,
             tickets_sold=tickets_sold,
             tickets_checked_in=sum(checked_in.values()),
             reserved_tickets=int(reserved or 0),
@@ -236,6 +261,8 @@ def organiser_insights(
                 status=str(event.status),
                 currency=event.currency,
                 tickets_sold=orders.get(event.id, {}).get("tickets_sold", 0),
+                paid_tickets_sold=orders.get(event.id, {}).get("paid_tickets_sold", 0),
+                free_registrations=orders.get(event.id, {}).get("free_registrations", 0),
                 tickets_checked_in=checked_in.get(event.id, 0),
                 paid_orders=orders.get(event.id, {}).get("paid_orders", 0),
                 refunded_orders=orders.get(event.id, {}).get("refunded_orders", 0),
@@ -325,7 +352,10 @@ def admin_insights(db: Session) -> AdminInsights:
     """Return platform-wide analytics for administrators."""
     revenue_rows = db.execute(
         select(Order.currency, func.sum(Order.total_minor))
-        .where(Order.status == OrderStatus.PAID)
+        .where(
+            Order.status == OrderStatus.PAID,
+            Order.total_minor > 0,
+        )
         .group_by(Order.currency)
     ).all()
 
@@ -337,12 +367,34 @@ def admin_insights(db: Session) -> AdminInsights:
         )
         or 0
     )
+    paid_tickets_sold = int(
+        db.scalar(
+            select(func.coalesce(func.sum(Order.quantity), 0)).where(
+                Order.status == OrderStatus.PAID,
+                Order.total_minor > 0,
+            )
+        )
+        or 0
+    )
+    free_registrations = int(
+        db.scalar(
+            select(func.coalesce(func.sum(Order.quantity), 0)).where(
+                Order.status == OrderStatus.PAID,
+                Order.total_minor == 0,
+            )
+        )
+        or 0
+    )
+    free_registration_orders = _count(
+        db, Order, Order.status == OrderStatus.PAID, Order.total_minor == 0
+    )
 
     events = db.scalars(
         select(Event).order_by(Event.starts_at.desc()).limit(50)
     ).all()
     event_ids = [event.id for event in events]
     event_revenue = _revenue_rows(db, event_ids)
+    event_orders = _order_rows(db, event_ids)
     checked_in = _checked_in_rows(db, event_ids)
 
     status_rows = db.execute(
@@ -375,7 +427,12 @@ def admin_insights(db: Session) -> AdminInsights:
         community_members=_count(
             db, CommunityMembership, CommunityMembership.status == "active"
         ),
-        paid_orders=_count(db, Order, Order.status == OrderStatus.PAID),
+        paid_orders=_count(
+            db, Order, Order.status == OrderStatus.PAID, Order.total_minor > 0
+        ),
+        free_registration_orders=free_registration_orders,
+        paid_tickets_sold=paid_tickets_sold,
+        free_registrations=free_registrations,
         refunded_orders=_count(db, Order, Order.status == OrderStatus.REFUNDED),
         tickets_sold=tickets_sold,
         tickets_checked_in=_count(db, Ticket, Ticket.status == TicketStatus.USED),
@@ -399,9 +456,11 @@ def admin_insights(db: Session) -> AdminInsights:
                 title=event.title,
                 status=str(event.status),
                 currency=event.currency,
-                tickets_sold=0,
+                tickets_sold=event_orders.get(event.id, {}).get("tickets_sold", 0),
+                paid_tickets_sold=event_orders.get(event.id, {}).get("paid_tickets_sold", 0),
+                free_registrations=event_orders.get(event.id, {}).get("free_registrations", 0),
                 tickets_checked_in=checked_in.get(event.id, 0),
-                paid_orders=0,
+                paid_orders=event_orders.get(event.id, {}).get("paid_orders", 0),
                 refunded_orders=0,
                 revenue_minor=sum(event_revenue.get(event.id, {}).values()),
             )

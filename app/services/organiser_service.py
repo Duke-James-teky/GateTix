@@ -9,6 +9,7 @@ from app.models.user import User
 from app.schemas.admin import OrganiserDecision
 from app.schemas.organiser import OrganiserApplicationCreate
 from app.services import email_templates, notification_service
+from app.services.audit_service import record_admin_action
 from app.utils.pagination import PageParams, paginate
 
 
@@ -96,6 +97,19 @@ def review_application(
                 approved,
             ),
         )
+
+    record_admin_action(
+        db,
+        actor_id=admin.id,
+        action=f"organiser_application.{application.status.value}",
+        target_type="organiser_application",
+        target_id=application.id,
+        details={
+            "user_id": application.user_id,
+            "organisation_name": application.organisation_name,
+            "status": application.status.value,
+        },
+    )
 
     db.commit()
     return application

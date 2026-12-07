@@ -1,5 +1,6 @@
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +15,11 @@ class OrderCreate(BaseModel):
     referral_code: str | None = Field(
         default=None, min_length=4, max_length=40, pattern=r"^[A-Za-z0-9_-]+$"
     )
+    registration_answers: list[dict[str, Any]] = Field(
+        default_factory=list,
+        max_length=50,
+        description="One custom registration response per ticket.",
+    )
 
 
 class OrderRead(BaseModel):
@@ -24,6 +30,9 @@ class OrderRead(BaseModel):
     tier_id: int
     quantity: int
     total_minor: int
+    service_fee_minor: int = 0
+    processing_fee_minor: int = 0
+    buyer_total_minor: int = 0
     currency: str
     status: OrderStatus
     expires_at: datetime | None = None

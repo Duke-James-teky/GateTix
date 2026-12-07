@@ -12,6 +12,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -32,6 +33,14 @@ class Order(Base):
         CheckConstraint(
             "total_minor >= 0",
             name="ck_order_total_not_negative",
+        ),
+        CheckConstraint(
+            "service_fee_minor >= 0 AND processing_fee_minor >= 0",
+            name="ck_order_fees_not_negative",
+        ),
+        CheckConstraint(
+            "buyer_total_minor >= total_minor",
+            name="ck_order_buyer_total_covers_subtotal",
         ),
         CheckConstraint(
             "length(currency) = 3",
@@ -74,8 +83,24 @@ class Order(Base):
 
     quantity: Mapped[int]
 
+    registration_answers: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
+
     # Total stored in the minor unit of the order's currency.
     total_minor: Mapped[int] = mapped_column(BigInteger)
+
+    # Checkout amounts are snapshots: subtotal remains the event's ticket
+    # revenue; fee fields explain the buyer's final charge.
+    service_fee_minor: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default="0", nullable=False
+    )
+    processing_fee_minor: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default="0", nullable=False
+    )
+    buyer_total_minor: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default="0", nullable=False
+    )
 
     # Currency snapshot: it must remain unchanged for this order.
     currency: Mapped[str] = mapped_column(

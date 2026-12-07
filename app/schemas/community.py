@@ -56,6 +56,19 @@ class CommunityMemberRead(BaseModel):
     created_at: datetime
 
 
+class CommunityInvitationRead(BaseModel):
+    """A pending community invitation with enough details to show in the inbox."""
+
+    id: int
+    community_id: int
+    community_title: str
+    community_description: str
+    community_image_url: str | None = None
+    organiser_name: str
+    role: str
+    created_at: datetime
+
+
 class CommunityUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
