@@ -33,6 +33,14 @@ class User(Base):
         nullable=False,
     )
 
+    # Event announcement emails are sent only when a user explicitly opts in.
+    event_email_updates: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
+
     # Organiser profile image uploaded through Cloudinary.
     avatar_url: Mapped[str | None] = mapped_column(String(512))
     avatar_public_id: Mapped[str | None] = mapped_column(String(255))
