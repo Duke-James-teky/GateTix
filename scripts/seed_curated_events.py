@@ -52,7 +52,7 @@ CATALOGUE = [
         "verified": True,
         "verified_at": "2026-12-07T11:00:00+00:00",
         "time_tbc": True,
-        "price_note": "Free registration · check organiser for package options",
+        "price_note": "Free entry · managed packages from NGN 37,000",
         "poster": "https://res.cloudinary.com/b9m6glxq/image/upload/v1794913038/discoverbonny/admin-uploads/images/poster_landscape.png-1794913037.webp",
         "official": True,
         "credit": "Official Discover Bonny Fiesta 2026 poster (Discover Bonny)",
@@ -63,8 +63,9 @@ CATALOGUE = [
             "Discover Bonny Fiesta 2026 is a ten-day island celebration running from "
             "13–22 December. The official programme highlights music and culture, island "
             "adventures, food and community experiences. The organiser says detailed "
-            "programme times and some meeting points will be announced; check the official "
-            "event page before making travel plans. Registration is listed as free."
+            "programme times and some meeting points will be announced; optional managed "
+            "packages are listed from NGN 37,000; free entry is also available. Check the official " 
+            "event page for current package availability before making travel plans."
         ),
     }
     {
