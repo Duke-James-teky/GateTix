@@ -12,6 +12,7 @@ class TicketRead(BaseModel):
 
     id: int = Field(examples=[1])
     order_id: int = Field(examples=[7])
+    holder_name: str | None = None
     code: str = Field(
         description="Unique, unguessable code the gate scans.",
         examples=["kQ3vX9sT2mLwP8aZrB1eYg"],
