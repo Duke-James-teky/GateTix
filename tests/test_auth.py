@@ -444,3 +444,66 @@ def test_deactivated_account_cannot_log_in_or_use_an_old_token(
 
     response = client.get(f"{API}/auth/me", headers=headers)
     assert response.status_code == 401
+
+
+
+def test_registration_keeps_created_account_when_verification_email_fails(
+    client, db, monkeypatch
+):
+    from app.models.user import User
+    from app.services.email_service import EmailDeliveryError
+
+    def reject_send(*args, **kwargs):
+        raise EmailDeliveryError()
+
+    monkeypatch.setattr(
+        "app.services.email_verification_service.send_email",
+        reject_send,
+    )
+
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "name": "Mail Failure User",
+            "email": "mail-failure@example.com",
+            "password": "StrongPass123",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email_sent"] is False
+    assert "could not send the verification email" in response.json()["message"]
+
+    user = db.query(User).filter(
+        User.email == "mail-failure@example.com"
+    ).one()
+    assert user.is_email_verified is False
+
+
+def test_resend_verification_returns_service_unavailable_when_provider_rejects(
+    client, make_user, monkeypatch
+):
+    from app.services.email_service import EmailDeliveryError
+
+    user = make_user(
+        email="resend-mail-failure@example.com",
+        is_email_verified=False,
+    )
+
+    def reject_send(*args, **kwargs):
+        raise EmailDeliveryError()
+
+    monkeypatch.setattr(
+        "app.services.email_verification_service.send_email",
+        reject_send,
+    )
+
+    response = client.post(
+        "/api/v1/auth/resend-verification",
+        json={"email": user.email},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Email delivery is temporarily unavailable. Please try again later."
+    )
