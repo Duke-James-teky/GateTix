@@ -1,6 +1,7 @@
 from fastapi import APIRouter, status
 
 from app.core.dependencies import AdminUser, BuyerUser, DbSession
+from app.core.rate_limit import refund_limit
 from app.routes.responses import (
     BAD_REQUEST,
     CONFLICT,
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/refunds", tags=["Refunds"])
     response_model=RefundRequestRead,
     status_code=status.HTTP_201_CREATED,
     summary="Request a refund",
+    dependencies=[refund_limit],
     description=(
         "Ticket holders and organisers. The order must be paid, its tickets "
         "unused, and the event must start more than 48 hours from now. "
