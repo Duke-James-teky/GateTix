@@ -79,3 +79,17 @@ def test_production_refuses_the_localhost_frontend_default():
             payment_mode="test",
             _env_file=None,
         )
+
+
+def test_production_rejects_insecure_explicit_cors_origins():
+    with pytest.raises(ValidationError, match="Production CORS_ALLOWED_ORIGINS"):
+        make_settings(
+            environment="production",
+            secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
+            cors_allowed_origins="https://gatetix-frontend.pages.dev,http://public.example",
+        )
+
+
+def test_cors_origins_cannot_contain_paths_or_queries():
+    with pytest.raises(ValidationError, match="must be an origin without a path"):
+        make_settings(cors_allowed_origins="http://localhost:5173/api/v1")
