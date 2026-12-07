@@ -90,6 +90,23 @@ def test_reserve_refuses_events_that_are_not_published(
     assert response.status_code == 404
 
 
+def test_draft_event_reservation_does_not_trigger_expiry_cleanup(
+    client, auth, make_user, make_event, make_tier, organiser, monkeypatch
+):
+    event = make_event(organiser, status=EventStatus.DRAFT)
+    tier = make_tier(event)
+    cleanup_calls = []
+    monkeypatch.setattr(
+        "app.services.reservation_service.release_expired_reservations",
+        lambda db, event_id: cleanup_calls.append(event_id),
+    )
+
+    response = reserve(client, auth(make_user()), tier.id)
+
+    assert response.status_code == 404
+    assert cleanup_calls == []
+
+
 def test_an_attendee_can_hold_only_one_pending_reservation_per_event(
     client, auth, make_user, make_event, make_tier, organiser
 ):
