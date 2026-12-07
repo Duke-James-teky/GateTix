@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models.enums import OrderStatus, TicketStatus, UserRole
+from app.core.config import get_settings
+from app.models.enums import EventStatus, OrderStatus, TicketStatus, UserRole
 from app.models.growth import EventTeamMember, OfflineScan
 from app.models.order import Order
 from app.models.ticket import Ticket
@@ -129,6 +130,79 @@ def test_offline_scans_are_applied_exactly_once(
 
     db.expire_all()
     assert db.get(Ticket, tickets[0].id).status == TicketStatus.USED
+
+
+@pytest.mark.parametrize("event_status", [EventStatus.SUSPENDED, EventStatus.CANCELLED])
+def test_offline_sync_is_blocked_for_suspended_or_cancelled_events(
+    client, db, auth, make_user, gate, event_status
+):
+    organiser, event, tier = gate
+    _, tickets = make_paid_order(db, event, tier, make_user())
+    device = register(client, auth(organiser), event.id).json()
+    event.status = event_status
+    db.commit()
+
+    response = scan(
+        client,
+        auth(organiser),
+        event.id,
+        device["device_key"],
+        [item("scan-blocked", tickets[0].code)],
+    )
+
+    assert response.status_code == 409
+    db.refresh(tickets[0])
+    assert tickets[0].status == TicketStatus.VALID
+
+
+def test_offline_sync_rejects_scans_outside_the_event_checkin_window(
+    client, db, auth, make_user, gate
+):
+    organiser, event, tier = gate
+    _, tickets = make_paid_order(db, event, tier, make_user())
+    device = register(client, auth(organiser), event.id).json()
+    old_scan = {
+        "client_scan_id": "scan-too-old",
+        "code": tickets[0].code,
+        "scanned_at": (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(),
+    }
+
+    response = scan(
+        client,
+        auth(organiser),
+        event.id,
+        device["device_key"],
+        [old_scan],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["invalid"] == 1
+    db.refresh(tickets[0])
+    assert tickets[0].status == TicketStatus.VALID
+
+
+def test_offline_sync_rejects_oversized_batches_instead_of_truncating(
+    client, db, auth, make_user, gate, monkeypatch
+):
+    organiser, event, tier = gate
+    _, tickets = make_paid_order(db, event, tier, make_user(), quantity=2)
+    device = register(client, auth(organiser), event.id).json()
+    monkeypatch.setattr(get_settings(), "offline_scan_batch_limit", 1)
+
+    response = scan(
+        client,
+        auth(organiser),
+        event.id,
+        device["device_key"],
+        [item("scan-limit-1", tickets[0].code), item("scan-limit-2", tickets[1].code)],
+    )
+
+    assert response.status_code == 400
+    db.refresh(tickets[0])
+    db.refresh(tickets[1])
+    assert tickets[0].status == TicketStatus.VALID
+    assert tickets[1].status == TicketStatus.VALID
+    assert db.query(OfflineScan).count() == 0
 
 
 def test_a_ticket_checked_in_elsewhere_becomes_a_conflict(
