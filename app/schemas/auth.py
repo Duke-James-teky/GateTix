@@ -173,3 +173,6 @@ class PasswordResetResponse(BaseModel):
     """Response returned after a password reset operation."""
 
     message: str
+    confirmation_email_sent: bool = Field(
+        description="Whether the email provider accepted the password-change confirmation."
+    )
