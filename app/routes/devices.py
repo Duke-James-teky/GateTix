@@ -1,6 +1,7 @@
 from fastapi import APIRouter, status
 from fastapi.responses import Response
 
+from app.core.rate_limit import offline_sync_limit
 from app.core.dependencies import (
     CheckInEvent,
     CurrentUser,
@@ -93,6 +94,7 @@ def revoke_device(event: EventManageAccess, device_id: int, db: DbSession):
     "/events/{event_id}/check-in/sync",
     response_model=OfflineSyncSummary,
     summary="Upload offline scans from a device",
+    dependencies=[offline_sync_limit],
     description=(
         "The organiser, an accepted Manager or Check-in Staff. Every scan is "
         "applied once: a repeated `client_scan_id` is ignored, and a ticket "
