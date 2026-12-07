@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -174,9 +174,14 @@ class Settings(BaseSettings):
 
     @field_validator("payment_mode")
     @classmethod
-    def check_payment_mode(cls, value: str) -> str:
-        """Only simulated and Paystack test mode are supported."""
+    def check_payment_mode(cls, value: str, info: ValidationInfo) -> str:
+        """Allow fake checkout only in development/test environments."""
         mode = value.strip().lower()
+        environment = str(info.data.get("environment", "production")).lower()
+        if mode == "simulated" and environment not in {"development", "test"}:
+            raise ValueError(
+                "PAYMENT_MODE=simulated is only allowed in development or test."
+            )
 
         if mode == "live":
             raise ValueError(
