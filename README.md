@@ -28,17 +28,9 @@ SQLAlchemy is pinned to `>=2.0,<2.1` (see `requirements.txt`).
 
 A new account is always an attendee. There is no way to register as an organiser or admin.
 
-## Demo logins
+## Demo data
 
-These accounts exist on the live demo database. Use **Authorize** in Swagger after logging in.
-
-| Role | Email | Password |
-|---|---|---|
-| Attendee | `demo.attendee@example.com` | `DemoPass123` |
-| Organiser | `demo.organiser@example.com` | `DemoPass123` |
-| Admin | `demo.admin@example.com` | `DemoPass123` |
-
-These are demo-only credentials for a demo database.
+Use the local-only demo seeder described in the development setup below. It generates fresh one-time passwords locally and follows the normal administrator approval process for organiser access. No shared or fixed demo credentials are published in this repository.
 
 ## Running it locally
 
