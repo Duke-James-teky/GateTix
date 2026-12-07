@@ -216,6 +216,18 @@ def reserve_tickets(db: Session, attendee: User, data: OrderCreate) -> Order:
 
     event_id = tier.event_id
 
+    # Check public visibility before cleanup. An authenticated user who knows
+    # a draft event's tier ID must not be able to trigger reservation or
+    # waitlist side effects for an event that is not on sale.
+    visible_event_id = db.scalar(
+        select(Event.id).where(
+            Event.id == event_id,
+            Event.status == EventStatus.PUBLISHED,
+        )
+    )
+    if visible_event_id is None:
+        raise NotFoundError("Event not found")
+
     # Release expired reservations before acquiring the event lock because
     # this operation may commit the current database transaction.
     release_expired_reservations(db, event_id)
