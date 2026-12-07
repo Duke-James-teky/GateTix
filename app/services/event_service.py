@@ -4,6 +4,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import get_settings
 from app.core.exceptions import (
     AppError,
     BadRequestError,
@@ -23,7 +24,7 @@ from app.schemas.event import (
     EventOrderTicketRead,
     EventUpdate,
 )
-from app.services import media_service, notification_service
+from app.services import email_outbox, email_templates, media_service, notification_service
 from app.services.reservation_service import release_expired_reservations
 from app.utils.pagination import PageParams, paginate
 
@@ -190,6 +191,22 @@ def send_event_announcement(
             .order_by(Order.attendee_id)
         ).all()
     )
+    attendees = (
+        list(
+            db.scalars(
+                select(User).where(
+                    User.id.in_(attendee_ids),
+                    User.is_active.is_(True),
+                )
+            ).all()
+        )
+        if attendee_ids
+        else []
+    )
+    active_attendee_ids = [attendee.id for attendee in attendees]
+    email_attendees = [
+        attendee for attendee in attendees if attendee.event_email_updates
+    ]
 
     announcement = EventAnnouncement(
         event_id=event.id,
@@ -197,15 +214,16 @@ def send_event_announcement(
         title=title,
         body=body,
         recipient_count=0,
+        email_recipient_count=0,
     )
     db.add(announcement)
     db.flush()
 
     delivered = 0
-    for start in range(0, len(attendee_ids), 200):
+    for start in range(0, len(active_attendee_ids), 200):
         delivered += notification_service.notify_many(
             db,
-            attendee_ids[start:start + 200],
+            active_attendee_ids[start:start + 200],
             notification_type="event.announcement",
             title=f"{event.title}: {title}",
             body=body,
@@ -213,7 +231,25 @@ def send_event_announcement(
             resource_id=event.id,
         )
 
+    settings = get_settings()
+    preferences_url = f"{settings.frontend_base_url.rstrip('/')}/settings"
+    for attendee in email_attendees:
+        email_subject, email_body = email_templates.event_announcement(
+            attendee.name,
+            event.title,
+            title,
+            body,
+            preferences_url,
+        )
+        email_outbox.queue_email(
+            db,
+            recipient=attendee.email,
+            subject=email_subject,
+            body=email_body,
+        )
+
     announcement.recipient_count = delivered
+    announcement.email_recipient_count = len(email_attendees)
     db.commit()
     db.refresh(announcement)
     return announcement
