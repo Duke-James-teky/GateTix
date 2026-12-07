@@ -104,7 +104,7 @@ def clear_refresh_cookie(response: Response) -> None:
         path=REFRESH_COOKIE_PATH,
         httponly=True,
         secure=settings.environment.lower() == "production",
-        samesite="lax",
+        samesite=("none" if settings.environment.lower() == "production" else "lax"),
     )
 
 
