@@ -26,6 +26,7 @@ def make_paid_order(db, event, tier, attendee, quantity=1):
         event_id=event.id,
         quantity=quantity,
         total_minor=tier.price_minor * quantity,
+        buyer_total_minor=tier.price_minor * quantity,
         currency=event.currency,
         status=OrderStatus.PAID,
     )
