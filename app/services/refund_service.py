@@ -307,7 +307,10 @@ def _apply_refund(
     if tier is None or order is None:
         raise NotFoundError("Order not found")
 
-    if order.status == OrderStatus.REFUNDED:
+    if order.status in {OrderStatus.REFUNDED, OrderStatus.EXPIRED}:
+        # Event cancellation or a previously expired/unfulfilled order may
+        # already have no usable admission to invalidate. Record the provider's
+        # confirmed refund without changing ticket inventory again.
         refund.status = final_status
         refund.processed_at = _now()
         db.commit()
