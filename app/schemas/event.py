@@ -322,8 +322,14 @@ class EventOrderRead(BaseModel):
     tier_name: str
     quantity: int
     total_minor: int
+    service_fee_minor: int = 0
+    processing_fee_minor: int = 0
+    buyer_total_minor: int = 0
     currency: str
     status: OrderStatus
+    payment_provider: str | None = None
+    payment_reference: str | None = None
+    payment_status: str | None = None
     created_at: AwareDatetime
     paid_at: AwareDatetime | None = None
     registration_answers: list[dict[str, Any]] = Field(default_factory=list)
