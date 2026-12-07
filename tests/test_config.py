@@ -51,7 +51,7 @@ def test_production_cors_does_not_trust_localhost_origins():
         secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
         frontend_base_url="https://gatetix-frontend.pages.dev",
         cors_allowed_origins=(
-            "http://localhost:5173,http://127.0.0.1:5173,"
+            "https://localhost:5173,https://127.0.0.1:5173,"
             "https://gatetix-frontend.pages.dev"
         ),
     )
