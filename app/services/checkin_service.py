@@ -27,7 +27,7 @@ def check_in_ticket(db: Session, event: Event, code: str) -> Ticket:
     # Unpublishing hides an event from new buyers but does not invalidate
     # tickets already issued. Suspended and cancelled events remain blocked.
     if event.status not in (EventStatus.PUBLISHED, EventStatus.DRAFT):
-        raise ConflictError("Check-in is unavailable for this event")
+        raise ConflictError("Check-in is unavailable for suspended or cancelled events")
 
     now = datetime.now(timezone.utc)
     opens_at, closes_at = _checkin_window(event)
