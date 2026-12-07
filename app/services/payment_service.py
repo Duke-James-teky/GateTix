@@ -854,9 +854,12 @@ def _handle_refund_event(db: Session, data: dict) -> str:
 
             if payment is not None:
                 refund = db.scalar(
-                    select(RefundRequest).where(
-                        RefundRequest.order_id == payment.order_id
+                    select(RefundRequest)
+                    .where(
+                        RefundRequest.order_id == payment.order_id,
+                        RefundRequest.status.in_(OPEN_REFUND_STATUSES),
                     )
+                    .order_by(RefundRequest.id.desc())
                 )
 
     if refund is None:
