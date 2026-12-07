@@ -467,8 +467,18 @@ def get_public_event(db: Session, event_id: int) -> Event:
     """Return a published event with its tiers.
 
     Unlisted events are hidden from browsing but reachable by direct link.
-    Anything else looks like it does not exist.
+    Anything else looks like it does not exist. Check visibility before any
+    reservation-expiry work so anonymous requests for hidden events are read-only.
     """
+    visible_event_id = db.scalar(
+        select(Event.id).where(
+            Event.id == event_id,
+            Event.status == EventStatus.PUBLISHED,
+        )
+    )
+    if visible_event_id is None:
+        raise NotFoundError("Event not found")
+
     release_expired_reservations(db, event_id)
 
     event = db.scalar(
