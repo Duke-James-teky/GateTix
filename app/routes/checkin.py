@@ -2,6 +2,7 @@
 from fastapi import APIRouter
 
 from app.core.dependencies import CheckInEvent, DbSession
+from app.core.rate_limit import checkin_limit
 from app.routes.responses import (
     BAD_REQUEST,
     CONFLICT,
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/events", tags=["Check-in"])
     "/{event_id}/check-in",
     response_model=CheckInResponse,
     summary="Check in a ticket by its code",
+    dependencies=[checkin_limit],
     description=(
         "The event organiser and accepted Managers or Check-in Staff can "
         "check in tickets. Check-in is only available on the event day. "
