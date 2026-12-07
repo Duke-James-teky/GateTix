@@ -40,7 +40,7 @@ def _hash_reset_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _send_reset_confirmation(user: User) -> None:
+def _send_reset_confirmation(user: User) -> bool:
     """Confirm the change without ever referencing the old password.
 
     A delivery failure must not turn a completed reset into an error, so it is
@@ -67,11 +67,13 @@ def _send_reset_confirmation(user: User) -> None:
             eyebrow="Account security",
             headline="Your account is secured.",
         )
+        return True
     except EmailDeliveryError:
         logger.exception(
             "Password reset confirmation email failed for user ID %s",
             user.id,
         )
+        return False
 
 
 def request_password_reset(db: Session, email: str) -> None:
@@ -168,7 +170,7 @@ def reset_password(
     db: Session,
     token: str,
     new_password: str,
-) -> None:
+) -> bool:
     """
     Validate a reset token, change the password, consume the token,
     and revoke all active sessions in one database transaction.
@@ -251,4 +253,4 @@ def reset_password(
         db.rollback()
         raise
 
-    _send_reset_confirmation(user)
+    return _send_reset_confirmation(user)

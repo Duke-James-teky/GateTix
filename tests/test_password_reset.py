@@ -253,6 +253,7 @@ def test_reset_sends_a_confirmation_email_to_the_sign_in_page(
     )
 
     assert response.status_code == 200
+    assert response.json()["confirmation_email_sent"] is True
 
     confirmation = captured_emails[-1]
     assert confirmation["subject"] == "Your GateTix password was changed"
@@ -413,3 +414,38 @@ def test_an_expired_reset_link_can_be_replaced_without_registering_again(
         "/api/v1/auth/reset-password",
         json={"token": fresh_token, "new_password": "FreshNew123"},
     ).status_code == 200
+
+
+
+def test_password_reset_reports_when_confirmation_email_cannot_be_sent(
+    client, make_user, monkeypatch
+):
+    from app.services.email_service import EmailDeliveryError
+
+    user = make_user(email="confirmation-delivery-failure@example.com")
+    captured = []
+
+    def fail_only_confirmation(recipient, subject, body, **branding):
+        if subject == "Your GateTix password was changed":
+            raise EmailDeliveryError()
+        captured.append({"recipient": recipient, "subject": subject, "body": body})
+
+    monkeypatch.setattr(
+        "app.services.password_reset_service.send_email",
+        fail_only_confirmation,
+    )
+
+    request_response = request_reset(client, user.email)
+    assert request_response.status_code == 200
+    token = extract_reset_token(captured[0]["body"])
+
+    reset_response = client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": token, "new_password": "AnotherNew123"},
+    )
+
+    assert reset_response.status_code == 200
+    assert reset_response.json()["confirmation_email_sent"] is False
+    assert reset_response.json()["message"].startswith(
+        "Your password has been reset successfully."
+    )

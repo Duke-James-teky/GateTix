@@ -205,7 +205,7 @@ def reset_account_password(
     db: DbSession,
 ):
     try:
-        reset_password(
+        confirmation_email_sent = reset_password(
             db,
             data.token,
             data.new_password,
@@ -219,7 +219,8 @@ def reset_account_password(
         message=(
             "Your password has been reset successfully. "
             "Please log in again with your new password."
-        )
+        ),
+        confirmation_email_sent=confirmation_email_sent,
     )
 
 

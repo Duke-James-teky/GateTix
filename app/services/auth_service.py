@@ -18,6 +18,7 @@ from app.schemas.auth import (
     RegistrationResponse,
 )
 from app.services import email_templates, notification_service
+from app.services.email_service import EmailDeliveryError
 from app.services.email_verification_service import (
     create_verification_code,
     verify_email_code,
@@ -61,7 +62,14 @@ def register_user(
         db.rollback()
         raise ConflictError("Email already registered") from None
 
-    create_verification_code(db, user)
+    try:
+        create_verification_code(db, user)
+        email_sent = True
+    except EmailDeliveryError:
+        # The account has already been committed. Keep it usable and let the
+        # verification screen offer a resend instead of returning a misleading
+        # server error that encourages the person to register again.
+        email_sent = False
 
     notification_service.notify(
         db,
@@ -78,8 +86,16 @@ def register_user(
     db.commit()
 
     return RegistrationResponse(
-        message="Account created. Check your email for your verification code.",
+        message=(
+            "Account created. Check your email for your verification code."
+            if email_sent
+            else (
+                "Your account was created, but we could not send the verification "
+                "email. You can request another code from the verification page."
+            )
+        ),
         email=user.email,
+        email_sent=email_sent,
     )
 
 
