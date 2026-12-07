@@ -32,6 +32,7 @@ from app.models.enums import EventStatus, TicketStatus
 from app.models.event import Event
 from app.models.growth import CheckinDevice, OfflineScan
 from app.models.order import Order
+from app.models.payments import RefundRequest
 from app.models.ticket import Ticket
 from app.models.user import User
 from app.schemas.device import DeviceCreate, OfflineSyncRequest
@@ -228,8 +229,19 @@ def sync_offline_scans(
 
         if ticket is not None and timestamp_is_valid:
             ticket_id = ticket.id
+            refund_pending = db.scalar(
+                select(RefundRequest.id)
+                .where(
+                    RefundRequest.order_id == ticket.order_id,
+                    RefundRequest.status.in_(("pending", "approved", "processing")),
+                )
+                .limit(1)
+            )
 
-            claimed = db.scalar(
+            if refund_pending is not None:
+                result = "conflict"
+            else:
+                claimed = db.scalar(
                 update(Ticket)
                 .where(
                     Ticket.id == ticket.id,
@@ -240,10 +252,10 @@ def sync_offline_scans(
                     checked_in_at=item.scanned_at,
                 )
                 .returning(Ticket.id)
-                .execution_options(synchronize_session=False)
-            )
+                    .execution_options(synchronize_session=False)
+                )
 
-            result = "accepted" if claimed is not None else "conflict"
+                result = "accepted" if claimed is not None else "conflict"
 
         db.execute(
             update(OfflineScan)
