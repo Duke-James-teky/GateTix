@@ -244,7 +244,7 @@ def test_email_delivery_status_requires_an_admin(client, auth, make_user):
     body = response.json()
     assert body["provider"] in {"brevo", "smtp", "unconfigured"}
     assert isinstance(body["configured"], bool)
-    assert "brevo_api_key" in body["brevo"]
+    assert "api_key_present" in body["brevo"]
     assert "smtp_password_present" in body["smtp"]
     assert "secret" not in str(body).lower()
 
