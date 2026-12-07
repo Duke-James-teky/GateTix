@@ -15,6 +15,7 @@ from app.models.enums import EventStatus, OrderStatus
 from app.models.event import Event
 from app.models.growth import EventAnnouncement, OrganiserFollow
 from app.models.order import Order
+from app.models.payments import PaymentTransaction
 from app.models.ticket import Ticket
 from app.models.ticket_tier import TicketTier
 from app.models.user import User
@@ -642,6 +643,20 @@ def list_event_orders(
         .options(selectinload(Order.tickets))
     ).all()
 
+    order_ids = {order.id for order in orders}
+    payments = (
+        db.scalars(
+            select(PaymentTransaction)
+            .where(PaymentTransaction.order_id.in_(order_ids))
+            .order_by(PaymentTransaction.id.desc())
+        ).all()
+        if order_ids
+        else []
+    )
+    latest_payment = {}
+    for payment in payments:
+        latest_payment.setdefault(payment.order_id, payment)
+
     user_ids = {order.attendee_id for order in orders}
     tier_ids = {order.tier_id for order in orders}
 
@@ -677,8 +692,26 @@ def list_event_orders(
                 tier_name=tier.name if tier is not None else "Ticket",
                 quantity=order.quantity,
                 total_minor=order.total_minor,
+                service_fee_minor=order.service_fee_minor,
+                processing_fee_minor=order.processing_fee_minor,
+                buyer_total_minor=order.buyer_total_minor,
                 currency=order.currency,
                 status=order.status,
+                payment_provider=(
+                    latest_payment[order.id].provider
+                    if order.id in latest_payment
+                    else None
+                ),
+                payment_reference=(
+                    latest_payment[order.id].reference
+                    if order.id in latest_payment
+                    else None
+                ),
+                payment_status=(
+                    latest_payment[order.id].status
+                    if order.id in latest_payment
+                    else None
+                ),
                 created_at=order.created_at,
                 paid_at=order.paid_at,
                 registration_answers=order.registration_answers or [],
