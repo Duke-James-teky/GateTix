@@ -156,6 +156,68 @@ def test_marking_everything_read(
     )
 
 
+def test_event_announcement_email_is_sent_only_to_opted_in_attendees(
+    client, db, make_user, make_event, make_tier, auth, sent_emails
+):
+    from app.models.enums import UserRole
+
+    organiser = make_user(role=UserRole.ORGANISER)
+    event = make_event(organiser)
+    tier = make_tier(event, quantity=5)
+    attendee = make_user()
+    buy_and_pay(client, auth(attendee), tier.id)
+
+    attendee.event_email_updates = True
+    db.commit()
+
+    response = client.post(
+        f"{API}/events/{event.id}/announcements",
+        json={"title": "Venue update", "body": "The event entrance is now Gate B."},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 201
+    result = response.json()
+    assert result["recipient_count"] == 1
+    assert result["email_recipient_count"] == 1
+    announcement_email = next(
+        email for email in sent_emails
+        if email["recipient"] == attendee.email
+        and email["subject"] == f"{event.title}: Venue update"
+    )
+    assert "Gate B" in announcement_email["body"]
+    assert "/settings" in announcement_email["body"]
+
+
+def test_event_announcement_stays_in_app_for_users_who_do_not_opt_in(
+    client, make_user, make_event, make_tier, auth, sent_emails
+):
+    from app.models.enums import UserRole
+
+    organiser = make_user(role=UserRole.ORGANISER)
+    event = make_event(organiser)
+    tier = make_tier(event, quantity=5)
+    attendee = make_user()
+    buy_and_pay(client, auth(attendee), tier.id)
+
+    response = client.post(
+        f"{API}/events/{event.id}/announcements",
+        json={"title": "Schedule update", "body": "Doors open at 9 AM."},
+        headers=auth(organiser),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["recipient_count"] == 1
+    assert response.json()["email_recipient_count"] == 0
+    assert not any(
+        email["recipient"] == attendee.email
+        and email["subject"] == f"{event.title}: Schedule update"
+        for email in sent_emails
+    )
+    inbox = client.get(f"{API}/notifications", headers=auth(attendee)).json()
+    assert any(item["title"].endswith("Schedule update") for item in inbox["items"])
+
+
 def test_notifications_are_private(
     client, make_user, make_event, make_tier, auth
 ):
