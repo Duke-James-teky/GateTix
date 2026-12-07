@@ -7,6 +7,7 @@ import pytest
 from app.core.config import get_settings
 from app.models.enums import EventStatus, OrderStatus, TicketStatus, UserRole
 from app.models.growth import EventTeamMember, OfflineScan
+from app.models.payments import RefundRequest
 from app.models.order import Order
 from app.models.ticket import Ticket
 from app.utils.ticket_codes import generate_ticket_code
@@ -203,6 +204,39 @@ def test_offline_sync_rejects_oversized_batches_instead_of_truncating(
     assert tickets[0].status == TicketStatus.VALID
     assert tickets[1].status == TicketStatus.VALID
     assert db.query(OfflineScan).count() == 0
+
+
+def test_offline_sync_blocks_tickets_with_an_open_refund(
+    client, db, auth, make_user, gate
+):
+    organiser, event, tier = gate
+    buyer = make_user()
+    order, tickets = make_paid_order(db, event, tier, buyer)
+    db.add(
+        RefundRequest(
+            order_id=order.id,
+            requested_by=buyer.id,
+            reason="Refund awaiting provider confirmation",
+            status="processing",
+            amount_minor=order.buyer_total_minor,
+            currency=order.currency,
+        )
+    )
+    db.commit()
+    device = register(client, auth(organiser), event.id).json()
+
+    response = scan(
+        client,
+        auth(organiser),
+        event.id,
+        device["device_key"],
+        [item("scan-open-refund", tickets[0].code)],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["conflict"] == 1
+    db.refresh(tickets[0])
+    assert tickets[0].status == TicketStatus.VALID
 
 
 def test_a_ticket_checked_in_elsewhere_becomes_a_conflict(
