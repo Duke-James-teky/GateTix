@@ -23,6 +23,12 @@ def test_production_status_requires_brevo_and_never_exposes_values(monkeypatch):
     assert status["provider"] == "unconfigured"
     assert status["configured"] is False
     assert status["missing_configuration"] == ["BREVO_SENDER_EMAIL"]
+    with pytest.raises(EmailDeliveryError):
+        send_email(
+            recipient="admin@example.com",
+            subject="Test subject",
+            body="Test body",
+        )
     assert "private-unit-api-key" not in repr(status)
     assert "private-smtp-password" not in repr(status)
 
