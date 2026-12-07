@@ -70,15 +70,18 @@ def test_production_requires_an_https_non_local_frontend():
         )
 
 
-def test_production_refuses_the_localhost_frontend_default():
-    with pytest.raises(ValidationError, match="Production FRONTEND_BASE_URL"):
-        Settings(
-            database_url=DATABASE_URL,
-            secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
-            environment="production",
-            payment_mode="test",
-            _env_file=None,
-        )
+def test_production_uses_a_secure_non_local_frontend_default(monkeypatch):
+    monkeypatch.delenv("FRONTEND_BASE_URL", raising=False)
+    settings = Settings(
+        database_url=DATABASE_URL,
+        secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
+        environment="production",
+        payment_mode="test",
+        _env_file=None,
+    )
+
+    assert settings.frontend_base_url == "https://gatetix-frontend.pages.dev"
+    assert settings.frontend_origin() == "https://gatetix-frontend.pages.dev"
 
 
 def test_production_rejects_insecure_explicit_cors_origins():
