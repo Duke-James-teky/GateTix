@@ -314,7 +314,7 @@ def get_platform_stats(db: Session) -> PlatformStats:
 
         select(Order.currency, func.sum(Order.total_minor))
 
-        .where(Order.status == OrderStatus.PAID)
+        .where(Order.status == OrderStatus.PAID, Order.total_minor > 0)
 
         .group_by(Order.currency)
 
@@ -778,6 +778,7 @@ def get_admin_analytics(db: Session, *, days: int = 30) -> AdminAnalyticsRead:
         select(Order.paid_at, Order.currency, Order.quantity, Order.total_minor)
         .where(
             Order.status == OrderStatus.PAID,
+            Order.total_minor > 0,
             Order.paid_at.is_not(None),
             Order.paid_at >= start_at,
             Order.paid_at < end_at,
