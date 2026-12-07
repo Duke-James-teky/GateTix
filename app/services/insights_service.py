@@ -54,6 +54,7 @@ def _revenue_rows(db: Session, event_ids: list[int]) -> dict[int, dict[str, int]
         .where(
             Order.event_id.in_(event_ids),
             Order.status == OrderStatus.PAID,
+            Order.total_minor > 0,
         )
         .group_by(Order.event_id, Order.currency)
     ).all()
@@ -203,6 +204,7 @@ def organiser_insights(
             .where(
                 Order.event_id.in_(event_ids),
                 Order.status == OrderStatus.PAID,
+                Order.total_minor > 0,
             )
             .group_by(Order.tier_id, Order.currency)
         ).all()
