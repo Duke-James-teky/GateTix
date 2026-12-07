@@ -40,25 +40,33 @@ CATALOGUE = [
         "key": "discover-bonny-fiesta-2026",
         "title": "Discover Bonny Fiesta 2026",
         "category": "music",
-        "venue": "Bonny Island",
+        "venue": "Bonny Island (main meeting point: St Stephen's Seaside)",
         "city": "Bonny Island",
         "state": "Rivers",
         "format": "physical",
-        "start": "2026-12-13T09:00:00+01:00",
-        "end": "2026-12-22T22:00:00+01:00",
+        "start": "2026-12-13T00:00:00+01:00",
+        "end": "2026-12-22T23:59:00+01:00",
         "source": "Discover Bonny",
         "url": "https://discoverbonny.com/discover-bonny-fiesta-2026",
+        "source_url": "https://discoverbonny.com/discover-bonny-fiesta-2026",
         "verified": True,
+        "verified_at": "2026-12-07T11:00:00+00:00",
         "time_tbc": True,
-        "price_note": "Packages from NGN 37,000",
+        "price_note": "Free registration · check organiser for package options",
+        "poster": "https://res.cloudinary.com/b9m6glxq/image/upload/v1794913038/discoverbonny/admin-uploads/images/poster_landscape.png-1794913037.webp",
+        "official": True,
+        "credit": "Official Discover Bonny Fiesta 2026 poster (Discover Bonny)",
+        "gallery": [
+            "https://res.cloudinary.com/b9m6glxq/image/upload/v1793971017/discoverbonny/gallery/discover_bonny.jpeg-1793971017.jpg"
+        ],
         "description": (
-            "Discover Bonny Fiesta returns for a ten-day celebration of island culture, "
-            "music, food and community, running 13–22 December 2026. Packages start from "
-            "NGN 37,000 and include options within Bonny, from Port Harcourt, and from "
-            "outside Rivers State. Programme times vary by day; confirm your package and "
-            "meeting point on the organiser's page."
+            "Discover Bonny Fiesta 2026 is a ten-day island celebration running from "
+            "13–22 December. The official programme highlights music and culture, island "
+            "adventures, food and community experiences. The organiser says detailed "
+            "programme times and some meeting points will be announced; check the official "
+            "event page before making travel plans. Registration is listed as free."
         ),
-    },
+    }
     {
         "key": "bonny-island-marathon-2026",
         "title": "Bonny Island Marathon 2026",
@@ -69,41 +77,50 @@ CATALOGUE = [
         "format": "physical",
         "start": "2026-12-19T08:00:00+01:00",
         "end": "2026-12-19T17:00:00+01:00",
-        "source": "Discover Bonny",
+        "source": "Bonny Island Marathon",
         "url": "https://www.bonnyislandmarathon.com.ng/bim/register",
         "source_url": "https://discoverbonny.com/events/bonny-island-marathon-2026",
         "verified": True,
+        "verified_at": "2026-12-07T11:00:00+00:00",
         "price_note": "Free registration",
-        "poster": "/event-images/bonny-island-marathon-2026.webp",
+        "poster": "https://www.bonnyislandmarathon.com.ng/_next/image?url=%2Fimages%2F2026%2FMASTER_BRAND_HERO_rwrbim_s.jpg&w=3840&q=75",
         "official": True,
-        "credit": "Official Bonny Island Marathon 2026 flyer (Discover Bonny)",
+        "credit": "Official Bonny Island Marathon 2026 artwork (Bonny Island Marathon)",
         "description": (
-            "The 2026 Bonny Island Marathon takes runners along the Bonny–Bodo Road and "
-            "finishes at Government Girls Secondary School. Registration is handled by "
-            "the organiser at bonnyislandmarathon.com.ng; registration is free and "
-            "race categories are 21km elite, 10km and 21km leisure, and 10km teens. "
-            "GateTix does not issue tickets for this external event."
+            "The 2026 Bonny Island Marathon takes place on Saturday, 19 December, from "
+            "8:00 am to 5:00 pm. The published route follows the Bonny–Bodo Road and "
+            "finishes at Government Girls Secondary School. The organiser lists free "
+            "registration and multiple race categories; use the official registration "
+            "page for current entry requirements."
         ),
-    },
+    }
     {
         "key": "shiloh-2026-bonny",
-        "title": "SHILOH 2026",
+        "title": "SHILOH 2026 — Bonny Viewing Centre",
         "category": "community",
-        "venue": "LFC 39, Cable Road",
+        "venue": "Living Faith Church, 39 Cable Road, Bonny Island",
         "city": "Bonny Island",
         "state": "Rivers",
         "format": "physical",
-        "start": "2026-12-08T16:00:00+01:00",
-        "end": "2026-12-08T20:00:00+01:00",
-        "source": "StayHappening Port Harcourt",
-        "url": "https://stayhappening.com/port+harcourt--conferences",
-        "verified": False,
+        "start": "2026-12-08T00:00:00+01:00",
+        "end": "2026-12-13T23:59:00+01:00",
+        "source": "Living Faith Church, 39 Cable Road",
+        "url": "https://stayhappening.com/e/shiloh-2026-E2IT02D4JBE",
+        "source_url": "https://faithtabernacle.org.ng",
+        "verified": True,
+        "verified_at": "2026-12-07T11:00:00+00:00",
+        "time_tbc": True,
+        "poster": "https://www.cmcvellorealumni.org/jb-content/uploads/2026/09/Shiloh-2026-flyer.jpeg",
+        "official": False,
+        "credit": "Event flyer supplied for the local viewing-centre listing; confirm details with the Bonny host",
         "description": (
-            "A community gathering listed at LFC 39, Cable Road, Bonny Island. The "
-            "listing has not yet been confirmed directly with the host; check with the "
-            "organising church before travelling."
+            "SHILOH 2026, themed “Far Above”, runs from 8–13 December. A local listing "
+            "identifies Living Faith Church at 39 Cable Road, Bonny Island, as a viewing "
+            "centre. The published central programme is hosted at Faith Tabernacle, "
+            "Canaanland; local viewing-centre session times should be confirmed with the "
+            "Bonny church before attending."
         ),
-    },
+    }
     {
         "key": "rivers-beach-festival-2027",
         "title": "Rivers Beach Festival & Tourism 2027",
@@ -594,7 +611,7 @@ CATALOGUE = [
         "key": "riff-2026",
         "title": "Rivers International Film Festival (RIFF 2026)",
         "category": "arts",
-        "venue": "Ibanise Hall",
+        "venue": "Ibanise Hall, Bonny Island",
         "city": "Bonny Island",
         "state": "Rivers",
         "format": "physical",
@@ -603,16 +620,20 @@ CATALOGUE = [
         "source": "Rivers International Film Festival",
         "url": "https://www.riffestivals.com/",
         "verified": True,
+        "verified_at": "2026-12-07T11:00:00+00:00",
         "time_tbc": True,
-        "poster": "/event-images/riff-2026-official-flyer.webp",
-        "official": True,
-        "credit": "Official RIFF 2026 partner flyer (Rivers International Film Festival × Discover Bonny)",
+        "poster": "https://www.riffestivals.com/img/2023/pic7.jpg",
+        "official": False,
+        "credit": "Festival archive photograph from the RIFF website (2023); not the 2026 flyer",
+        "gallery": ["https://www.riffestivals.com/img/2023/pic18.jpg"],
         "description": (
-            "The fourth Rivers International Film Festival took over Ibanise Hall, Bonny "
-            "Island, with free screenings, workshops, panels and the RIFF Awards Night "
-            "under the theme “Film Tourism: A Pathway to Economic Development”."
+            "The fourth Rivers International Film Festival ran from 29 October to "
+            "1 November 2026. The festival website describes a four-day programme of "
+            "international film screenings, workshops, panels and mentorship. This "
+            "edition has concluded; the linked artwork is an archive photograph, not "
+            "a 2026 event poster."
         ),
-    },
+    }
     {
         "key": "bitis-2026",
         "title": "Bonny Island Investment & Tourism Summit (BITIS) 2026",
@@ -624,16 +645,22 @@ CATALOGUE = [
         "start": "2026-08-18T09:00:00+01:00",
         "end": "2026-08-20T17:00:00+01:00",
         "source": "Discover Bonny",
-        "url": "https://discoverbonny.com/events/bonny-island-investment-and-tourism-summit",
+        "url": "https://discoverbonny.com/bonny-island-investment-and-tourism-summit",
         "verified": True,
-        "poster": "/event-images/bitis-2026.webp",
+        "verified_at": "2026-12-07T11:00:00+00:00",
+        "poster": "https://res.cloudinary.com/b9m6glxq/image/upload/v1785930373/discoverbonny/admin-uploads/images/summit%20flyer%20Large.jpeg-1785930372.jpg",
         "official": True,
-        "credit": "Official Bonny Island Tourism & Investment Summit 2026 flyer (Discover Bonny)",
+        "credit": "Official BITIS 2026 summit flyer (Discover Bonny)",
+        "gallery": [
+            "https://res.cloudinary.com/b9m6glxq/image/upload/v1785930372/discoverbonny/admin-uploads/images/august_tour_1%20Large.jpeg-1785930371.jpg"
+        ],
         "description": (
-            "The Bonny Island Investment & Tourism Summit convened government, business "
-            "and community leaders around the Discover Bonny tourism plan."
+            "The Bonny Island Investment & Tourism Summit took place from 18–20 August "
+            "2026 on Bonny Island. The three-day programme brought together government, "
+            "industry, investors and community stakeholders around tourism, investment "
+            "and the island's development. This edition has concluded."
         ),
-    },
+    }
     {
         "key": "clean-bonny-initiative-2026",
         "title": "Clean Bonny Initiative",
@@ -715,16 +742,22 @@ CATALOGUE = [
         "city": "Bonny Island",
         "state": "Rivers",
         "format": "physical",
-        "start": "2026-09-11T09:00:00+01:00",
-        "end": "2026-09-13T17:00:00+01:00",
+        "start": "2026-09-11T08:00:00+01:00",
+        "end": "2026-09-13T18:00:00+01:00",
         "source": "Discover Bonny",
-        "url": "https://discoverbonny.com/tours/bonny-kingdom-escape",
+        "url": "https://discoverbonny.com/events/bonny-kingdom-escape",
         "verified": True,
+        "verified_at": "2026-12-07T11:00:00+00:00",
+        "poster": "https://res.cloudinary.com/b9m6glxq/image/upload/v1788457553/discoverbonny/admin-uploads/images/Image_20260903_184508_807.png-1788457553.webp",
+        "official": True,
+        "credit": "Official Bonny Kingdom Escape event artwork (Discover Bonny)",
         "description": (
-            "A three-day island escape combining Bonny's heritage, beaches and local "
-            "experiences. The 2026 edition has concluded."
+            "Bonny Kingdom Escape was a three-day guided island experience held from "
+            "11–13 September 2026, 8:00 am–6:00 pm. The published itinerary included "
+            "heritage landmarks, Finima Nature Park, accommodation, tour guides and "
+            "cultural experiences. This edition has concluded."
         ),
-    },
+    }
     # ------------------------------------------- additional verified listings
     {
         "key": "wealth-force-2026",
@@ -1100,21 +1133,25 @@ CATALOGUE = [
         "format": "physical",
         "start": "2026-12-10T00:00:00+01:00",
         "end": "2026-12-12T23:59:00+01:00",
-        "source": "Newstap",
-        "url": "https://newstap.com.ng/teams-mikel-finima-listed-for-victor-ikpeba-5-a-side-in-bonny-island/",
-        "verified": False,
+        "source": "New Telegraph",
+        "url": "https://newtelegraphng.com/teams-mikel-finima-listed-for-victor-ikpeba-5-a-side-in-bonny-island/",
+        "source_url": "https://www.thetidenewsonline.com/2026/11/ikpeba-5-aside-to-honour-bonny-monarch/",
+        "verified": True,
+        "verified_at": "2026-12-07T11:00:00+00:00",
         "time_tbc": True,
-        "price_note": "Spectator entry not announced",
+        "price_note": "Spectator admission not announced",
+        "poster": "https://www.justliberationnews.com/admin/image/victor_ikpeda1732683343.jpeg",
+        "official": False,
+        "credit": "Tournament image supplied from local news coverage; not an organiser-issued flyer",
         "description": (
-            "A grassroots five-a-side football competition hosted in Bonny in honour of "
-            "the 30th anniversary of the accession of the Bonny monarch. Reporting lists "
-            "16 participating teams including Mikel FC, Finima Old Boys, Kalada and Smart "
-            "Butchers, with team registration already completed. The venue is reported as "
-            "Bonny Government School; the start time and spectator admission have not been "
-            "announced. Confirm with the organiser before travelling. GateTix does not sell "
-            "tickets for this external event."
+            "The Victor Ikpeba 5-A-Side tournament is scheduled for 10–12 December "
+            "2026 at Bonny Government School. The 2026 edition honours the Bonny "
+            "monarch and marks the 30th anniversary of his accession. Sixteen teams "
+            "were reported as confirmed. The exact daily kick-off times and spectator "
+            "admission terms were not stated in the reports; confirm locally before "
+            "attending. GateTix does not issue tickets for this external event."
         ),
-    },
+    }
     {
         "key": "bonny-kingdom-boat-regatta-2026",
         "title": "Bonny Kingdom Boat Regatta — Fourth Edition",
@@ -1239,11 +1276,12 @@ def main() -> None:
                 "source_name": item["source"],
                 "source_url": item.get("source_url", item["url"]),
                 "poster_url": item.get("poster"),
+                "gallery_urls": item.get("gallery", []),
                 "flyer_is_official": item.get("official", False),
                 "flyer_credit": item.get(
                     "credit", "Illustrative category photograph (Unsplash)"
                 ),
-                "last_verified_at": VERIFIED_AT,
+                "last_verified_at": datetime.fromisoformat(item.get("verified_at", VERIFIED_AT.isoformat())),
                 "verification_status": (
                     "verified" if item["verified"] else "needs_verification"
                 ),
