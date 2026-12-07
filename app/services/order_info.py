@@ -77,4 +77,6 @@ def attach_ticket_event_info(db: Session, tickets) -> None:
         ticket.event_ends_at = event.ends_at if event is not None else None
         ticket.event_venue = event.venue if event is not None else None
         ticket.event_city = event.city if event is not None else None
+        ticket.event_poster_url = event.poster_url if event is not None else None
+        ticket.event_instructions = event.instructions if event is not None else None
         ticket.tier_name = tier.name if tier is not None else None
