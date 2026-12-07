@@ -26,12 +26,12 @@ from app.core.security import hash_password
 from app.database.session import SessionLocal
 from app.models.enums import ApplicationStatus, EventStatus, UserRole
 from app.models.event import Event
-from app.models.growth import CommunityMembership, EventSeries
+from app.models.growth import CommunityMembership, EventSeries, EventTeamMember, PromoterProfile
 from app.models.organiser_application import OrganiserApplication
 from app.models.ticket_tier import TicketTier
 from app.models.user import User
 from app.schemas.community import CommunityCreate, CommunityMemberInvite
-from app.services import community_service
+from app.services import community_service, crew_service, promoter_service
 
 EVENT_TITLE = "GateTix Demo Workshop"
 COMMUNITY_TITLE = "GateTix Demo Community"
@@ -125,6 +125,22 @@ def ensure_organiser_application(db: Session, user: User) -> None:
     )
     db.flush()
     print("created  pending organiser application")
+
+
+def ensure_promoter_application(db: Session, user: User) -> None:
+    latest = db.scalar(
+        select(PromoterProfile)
+        .where(PromoterProfile.user_id == user.id)
+        .order_by(PromoterProfile.id.desc())
+    )
+    if latest is not None and latest.status in {
+        ApplicationStatus.PENDING,
+        ApplicationStatus.APPROVED,
+    }:
+        print(f"promoter application exists: {latest.status.value}")
+        return
+    promoter_service.apply_to_become_promoter(db, user)
+    print("created  pending promoter application")
 
 
 def seed_demo_event(db: Session, organiser: User) -> Event:
@@ -266,6 +282,28 @@ def seed_demo_community(
     return community
 
 
+def ensure_checkin_crew_invitation(
+    db: Session, event: Event, organiser: User, crew_member: User
+) -> None:
+    existing = db.scalar(
+        select(EventTeamMember).where(
+            EventTeamMember.event_id == event.id,
+            EventTeamMember.user_id == crew_member.id,
+        )
+    )
+    if existing is not None and existing.status != "rejected":
+        print(f"crew invitation already exists: {existing.status}")
+        return
+    crew_service.invite_member(
+        db,
+        event.id,
+        organiser,
+        crew_member.id,
+        "checkin",
+    )
+    print("created  pending check-in crew invitation")
+
+
 def main() -> None:
     require_local_demo_confirmation()
 
@@ -277,6 +315,12 @@ def main() -> None:
     )
     community_admin_email = demo_email(
         "GATETIX_DEMO_COMMUNITY_ADMIN_EMAIL", "demo.community.admin@example.test"
+    )
+    promoter_email = demo_email(
+        "GATETIX_DEMO_PROMOTER_EMAIL", "demo.promoter@example.test"
+    )
+    crew_email = demo_email(
+        "GATETIX_DEMO_CREW_EMAIL", "demo.gate.crew@example.test"
     )
 
     db = SessionLocal()
@@ -290,29 +334,40 @@ def main() -> None:
         community_admin = get_or_create_demo_user(
             db, name="GateTix Demo Community Admin", email=community_admin_email
         )
+        promoter = get_or_create_demo_user(
+            db, name="GateTix Demo Promoter", email=promoter_email
+        )
+        crew_member = get_or_create_demo_user(
+            db, name="GateTix Demo Gate Crew", email=crew_email
+        )
         ensure_organiser_application(db, organiser)
+        ensure_promoter_application(db, promoter)
         db.commit()
 
         if organiser.role != UserRole.ORGANISER:
             print(
                 "\nNext: sign in as an administrator and approve the pending "
-                "GateTix Demo Events application."
+                "GateTix Demo Events organiser application and GateTix Demo Promoter application."
             )
-            print("Then run this script again to create the event and community.")
+            print("Then run this script again to create the event, community and crew invitation.")
             return
 
         event = seed_demo_event(db, organiser)
         db.commit()
         community = seed_demo_community(db, organiser, community_admin)
         db.commit()
+        ensure_checkin_crew_invitation(db, event, organiser, crew_member)
 
         print("\nLocal demo data is ready.")
         print(f"Attendee account: {attendee.email}")
         print(f"Organiser account: {organiser.email}")
         print(f"Community admin account: {community_admin.email}")
+        print(f"Promoter account: {promoter.email}")
+        print(f"Gate crew account: {crew_member.email}")
         print(f"Demo event: {event.title} (draft; publish from the organiser studio)")
         print(f"Demo community: {community.title}")
-        print("Sign in as the community admin and accept the pending invitation.")
+        print("Sign in as the community admin and gate crew member to accept their invitations.")
+        print("An administrator must also approve the promoter application before referral links can be assigned.")
     finally:
         db.close()
 
