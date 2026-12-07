@@ -149,3 +149,132 @@ def test_only_attendees_and_organisers_can_reserve(
 
     assert reserve(client, auth(admin), tier.id).status_code == 403
     assert reserve(client, {}, tier.id).status_code == 401
+
+
+def test_custom_registration_answers_are_saved_for_each_free_ticket(
+    client, db, auth, make_user, make_event, make_tier, organiser
+):
+    buyer = make_user()
+    event = make_event(organiser)
+    event.registration_fields = [
+        {
+            "id": "dietary_needs",
+            "label": "Dietary requirements",
+            "type": "dropdown",
+            "required": True,
+            "options": ["None", "Vegetarian", "Vegan"],
+        },
+        {
+            "id": "emergency_phone",
+            "label": "Emergency contact phone",
+            "type": "phone",
+            "required": False,
+            "options": [],
+        },
+    ]
+    db.commit()
+    tier = make_tier(event, price_minor=0, quantity=5)
+
+    response = client.post(
+        f"{API}/orders",
+        headers=auth(buyer),
+        json={
+            "tier_id": tier.id,
+            "quantity": 2,
+            "registration_answers": [
+                {"dietary_needs": "Vegetarian", "emergency_phone": "+2348012345678"},
+                {"dietary_needs": "Vegan"},
+            ],
+        },
+    )
+    assert response.status_code == 201
+    order_id = response.json()["id"]
+
+    event_orders = client.get(
+        f"{API}/events/{event.id}/orders",
+        headers=auth(organiser),
+    )
+    assert event_orders.status_code == 200
+    saved = next(item for item in event_orders.json()["items"] if item["id"] == order_id)
+    assert saved["registration_answers"] == [
+        {"dietary_needs": "Vegetarian", "emergency_phone": "+2348012345678"},
+        {"dietary_needs": "Vegan"},
+    ]
+
+
+def test_custom_registration_rejects_missing_required_field_and_invalid_choice(
+    client, db, auth, make_user, make_event, make_tier, organiser
+):
+    buyer = make_user()
+    event = make_event(organiser)
+    event.registration_fields = [
+        {
+            "id": "organisation",
+            "label": "Organisation",
+            "type": "short_text",
+            "required": True,
+            "options": [],
+        },
+        {
+            "id": "attendance_type",
+            "label": "Attendance type",
+            "type": "dropdown",
+            "required": True,
+            "options": ["In person", "Virtual"],
+        },
+    ]
+    db.commit()
+    tier = make_tier(event, quantity=5)
+
+    missing = client.post(
+        f"{API}/orders",
+        headers=auth(buyer),
+        json={
+            "tier_id": tier.id,
+            "quantity": 1,
+            "registration_answers": [{"attendance_type": "In person"}],
+        },
+    )
+    assert missing.status_code == 400
+
+    invalid_choice = client.post(
+        f"{API}/orders",
+        headers=auth(buyer),
+        json={
+            "tier_id": tier.id,
+            "quantity": 1,
+            "registration_answers": [
+                {"organisation": "Example Ltd", "attendance_type": "VIP"},
+            ],
+        },
+    )
+    assert invalid_choice.status_code == 400
+
+
+def test_custom_registration_requires_one_response_per_ticket(
+    client, db, auth, make_user, make_event, make_tier, organiser
+):
+    buyer = make_user()
+    event = make_event(organiser)
+    event.registration_fields = [
+        {
+            "id": "full_name",
+            "label": "Full name",
+            "type": "short_text",
+            "required": True,
+            "options": [],
+        }
+    ]
+    db.commit()
+    tier = make_tier(event, quantity=5)
+
+    response = client.post(
+        f"{API}/orders",
+        headers=auth(buyer),
+        json={
+            "tier_id": tier.id,
+            "quantity": 2,
+            "registration_answers": [{"full_name": "First ticket"}],
+        },
+    )
+    assert response.status_code == 400
