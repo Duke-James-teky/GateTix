@@ -22,6 +22,7 @@ from app.schemas.community import (
     AnnouncementRead,
     CommunityCreate,
     CommunityDetail,
+    CommunityInvitationRead,
     CommunityMemberInvite,
     CommunityMemberRead,
     CommunityMemberRoleUpdate,
@@ -76,6 +77,16 @@ def list_my_communities(
     db: DbSession,
 ):
     return community_service.list_my_communities(db, organiser)
+
+
+@router.get(
+    "/my/community-invitations",
+    response_model=list[CommunityInvitationRead],
+    summary="List pending invitations to join communities",
+    responses={**UNAUTHORIZED},
+)
+def list_my_community_invitations(user: CurrentUser, db: DbSession):
+    return community_service.list_my_community_invitations(db, user)
 
 
 @router.get(

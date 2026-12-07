@@ -373,3 +373,32 @@ def test_invited_member_can_view_private_community_and_accept_invitation(
     joined = client.get(f"{API}/my/joined", headers=attendee_headers)
     assert joined.status_code == 200
     assert any(item["id"] == community_id for item in joined.json())
+
+
+
+def test_user_can_list_their_pending_community_invitations(
+    client, auth, make_user
+):
+    organiser = make_user(UserRole.ORGANISER)
+    attendee = make_user()
+    created = create_community(client, auth(organiser), "Bonny Learners")
+    community_id = created.json()["id"]
+
+    invitation = client.post(
+        f"{API}/communities/{community_id}/members",
+        json={"user_id": attendee.id, "role": "member"},
+        headers=auth(organiser),
+    )
+    assert invitation.status_code == 201
+
+    inbox = client.get(
+        f"{API}/my/community-invitations",
+        headers=auth(attendee),
+    )
+    assert inbox.status_code == 200
+    assert len(inbox.json()) == 1
+    assert inbox.json()[0]["community_id"] == community_id
+    assert inbox.json()[0]["community_title"] == "Bonny Learners"
+    assert inbox.json()[0]["organiser_name"] == organiser.name
+
+    assert client.get(f"{API}/my/community-invitations").status_code == 401

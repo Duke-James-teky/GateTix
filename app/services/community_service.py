@@ -215,6 +215,36 @@ def list_communities_i_joined(
     return list(db.scalars(statement).all())
 
 
+def list_my_community_invitations(
+    db: Session, user: User
+) -> list[dict]:
+    """List community invitations addressed to the signed-in user."""
+    rows = db.execute(
+        select(CommunityMembership, EventSeries, User)
+        .join(EventSeries, EventSeries.id == CommunityMembership.community_id)
+        .join(User, User.id == EventSeries.organiser_id)
+        .where(
+            CommunityMembership.user_id == user.id,
+            CommunityMembership.status == "invited",
+        )
+        .order_by(CommunityMembership.created_at.desc(), CommunityMembership.id.desc())
+    ).all()
+
+    return [
+        {
+            "id": membership.id,
+            "community_id": community.id,
+            "community_title": community.title,
+            "community_description": community.description,
+            "community_image_url": community.image_url,
+            "organiser_name": organiser.name,
+            "role": membership.role,
+            "created_at": membership.created_at,
+        }
+        for membership, community, organiser in rows
+    ]
+
+
 def get_public_community(db: Session, community_id: int) -> EventSeries:
     community = get_community(db, community_id)
 
