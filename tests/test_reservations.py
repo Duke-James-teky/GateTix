@@ -337,4 +337,4 @@ def test_other_organiser_cannot_announce_to_an_event(
         headers=auth(other_organiser),
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 403
