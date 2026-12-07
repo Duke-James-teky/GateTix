@@ -174,13 +174,31 @@ class Settings(BaseSettings):
 
     @field_validator("cors_allowed_origins")
     @classmethod
-    def reject_wildcard_cors(cls, value: str) -> str:
+    def validate_cors_origins(cls, value: str, info: ValidationInfo) -> str:
         origins = [origin.strip() for origin in value.split(",") if origin.strip()]
         if "*" in origins:
             raise ValueError(
                 "CORS_ALLOWED_ORIGINS must list explicit origins; wildcard "
                 "origins are not allowed when credentials are enabled."
             )
+
+        environment = str(info.data.get("environment", "production"))
+        for origin in origins:
+            parsed = urlparse(origin)
+            if (
+                not parsed.scheme
+                or not parsed.netloc
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError(
+                    "Every CORS_ALLOWED_ORIGINS entry must be an origin without a path, query, or fragment."
+                )
+            if environment == "production" and parsed.scheme.lower() != "https":
+                raise ValueError(
+                    "Production CORS_ALLOWED_ORIGINS entries must all use HTTPS."
+                )
         return value
 
     @field_validator("ai_provider")
