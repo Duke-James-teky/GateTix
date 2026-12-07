@@ -112,6 +112,37 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
+    @field_validator("environment")
+    @classmethod
+    def validate_environment(cls, value: str) -> str:
+        """Accept only explicit deployment environments; never infer a typo."""
+        normalized = value.strip().lower()
+        if normalized not in {"development", "test", "production"}:
+            raise ValueError(
+                "ENVIRONMENT must be development, test, or production."
+            )
+        return normalized
+
+    @field_validator("secret_key")
+    @classmethod
+    def require_strong_production_secret(
+        cls, value: str, info: ValidationInfo
+    ) -> str:
+        """Refuse weak JWT signing secrets in production."""
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("SECRET_KEY must not be empty.")
+
+        environment = str(info.data.get("environment", "production"))
+        placeholders = {"change-me", "changeme", "secret", "password", "your-secret-key"}
+        if environment == "production" and (
+            len(normalized) < 32 or normalized.lower() in placeholders
+        ):
+            raise ValueError(
+                "Production SECRET_KEY must be at least 32 characters and must not be a placeholder."
+            )
+        return normalized
+
     @field_validator("database_url", "test_database_url")
     @classmethod
     def use_the_psycopg2_driver(cls, value: str | None) -> str | None:
