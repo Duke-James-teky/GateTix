@@ -352,7 +352,10 @@ def admin_insights(db: Session) -> AdminInsights:
     """Return platform-wide analytics for administrators."""
     revenue_rows = db.execute(
         select(Order.currency, func.sum(Order.total_minor))
-        .where(Order.status == OrderStatus.PAID)
+        .where(
+            Order.status == OrderStatus.PAID,
+            Order.total_minor > 0,
+        )
         .group_by(Order.currency)
     ).all()
 
