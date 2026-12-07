@@ -287,6 +287,7 @@ class EventAnnouncementRead(BaseModel):
     title: str
     body: str
     recipient_count: int
+    email_recipient_count: int = 0
     created_at: AwareDatetime
 
 
