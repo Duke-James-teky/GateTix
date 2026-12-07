@@ -184,7 +184,7 @@ def _create_refund_row(
         requested_by=requested_by,
         reason=reason[:1000],
         status=status,
-        amount_minor=order.total_minor,
+        amount_minor=order.buyer_total_minor,
         currency=order.currency,
         processed_at=(_now() if status in ("successful", "failed") else None),
     )
