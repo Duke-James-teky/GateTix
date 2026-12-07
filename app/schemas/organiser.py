@@ -63,6 +63,13 @@ class OrganiserApplicationCreate(BaseModel):
             raise ValueError("Enter a valid contact phone number")
         return value
 
+    @field_validator("event_categories")
+    @classmethod
+    def validate_unique_event_categories(cls, values: list[EventCategory]) -> list[EventCategory]:
+        if len(values) != len(set(values)):
+            raise ValueError("Choose each event category only once")
+        return values
+
     @field_validator("website", "instagram_url", "facebook_url", "linkedin_url")
     @classmethod
     def validate_social_urls(cls, value: str | None) -> str | None:
@@ -70,7 +77,7 @@ class OrganiserApplicationCreate(BaseModel):
             return None
         parsed = urlparse(value)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("Enter a complete website URL beginning with https://")
+            raise ValueError("Enter a complete website URL beginning with http:// or https://")
         return value
 
     @model_validator(mode="after")

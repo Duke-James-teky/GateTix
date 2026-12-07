@@ -94,3 +94,12 @@ def test_an_application_rejects_incomplete_website_urls(client, auth, make_user)
     response = apply(client, auth(make_user()), details=details)
 
     assert response.status_code == 422
+
+
+
+def test_an_application_rejects_duplicate_event_categories(client, auth, make_user):
+    details = {**APPLICATION_DETAILS, "event_categories": ["music", "music"]}
+    response = apply(client, auth(make_user()), details=details)
+
+    assert response.status_code == 422
+    assert "Choose each event category only once" in str(response.json())
