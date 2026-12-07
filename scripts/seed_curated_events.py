@@ -758,7 +758,7 @@ CATALOGUE = [
             "heritage landmarks, Finima Nature Park, accommodation, tour guides and "
             "cultural experiences. This edition has concluded."
         ),
-    }
+    },
     # ------------------------------------------- additional verified listings
     {
         "key": "wealth-force-2026",
