@@ -52,6 +52,44 @@ def test_organiser_insights_totals_are_exact(client, make_user, make_event, make
     assert body["by_tier"][0]["revenue_minor"] == 500000
 
 
+def test_free_registrations_are_not_counted_as_paid_sales(
+    client, make_user, make_event, make_tier, auth
+):
+    from app.models.enums import UserRole
+
+    organiser = make_user(role=UserRole.ORGANISER)
+    admin = make_user(role=UserRole.ADMIN)
+    event = make_event(organiser, title="Free Community Programme")
+    free_tier = make_tier(event, price_minor=0, quantity=10)
+    attendee = make_user()
+
+    registration = client.post(
+        f"{API}/orders",
+        json={"tier_id": free_tier.id, "quantity": 2},
+        headers=auth(attendee),
+    )
+    assert registration.status_code == 201
+
+    organiser_body = client.get(
+        f"{API}/insights/organiser", headers=auth(organiser)
+    ).json()
+    organiser_totals = organiser_body["totals"]
+    assert organiser_totals["paid_orders"] == 0
+    assert organiser_totals["paid_tickets_sold"] == 0
+    assert organiser_totals["free_registration_orders"] == 1
+    assert organiser_totals["free_registrations"] == 2
+    assert organiser_totals["tickets_sold"] == 2
+    assert organiser_body["by_event"][0]["free_registrations"] == 2
+
+    admin_body = client.get(f"{API}/insights/admin", headers=auth(admin)).json()
+    admin_totals = admin_body["totals"]
+    assert admin_totals["paid_orders"] == 0
+    assert admin_totals["paid_tickets_sold"] == 0
+    assert admin_totals["free_registration_orders"] == 1
+    assert admin_totals["free_registrations"] == 2
+    assert admin_totals["tickets_sold"] == 2
+
+
 def test_revenue_is_never_added_across_currencies(
     client, make_user, make_event, make_tier, auth
 ):
