@@ -1276,7 +1276,7 @@ def main() -> None:
                 "source_name": item["source"],
                 "source_url": item.get("source_url", item["url"]),
                 "poster_url": item.get("poster"),
-                "gallery_urls": item.get("gallery", []),
+                "gallery_urls": item.get("gallery", event.gallery_urls if event is not None else []),
                 "flyer_is_official": item.get("official", False),
                 "flyer_credit": item.get(
                     "credit", "Illustrative category photograph (Unsplash)"
