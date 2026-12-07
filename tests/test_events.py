@@ -181,13 +181,21 @@ def test_published_event_cannot_be_published_again(
     assert response.status_code == 409
 
 
-def test_draft_events_are_not_publicly_visible(client, make_user, make_event):
+def test_draft_events_are_not_publicly_visible_without_side_effects(
+    client, make_user, make_event, monkeypatch
+):
     organiser = make_user(UserRole.ORGANISER)
     event = make_event(organiser, status=EventStatus.DRAFT)
+    cleanup_calls = []
+    monkeypatch.setattr(
+        "app.services.event_service.release_expired_reservations",
+        lambda db, event_id: cleanup_calls.append(event_id),
+    )
 
     response = client.get(f"{API}/events/{event.id}")
 
     assert response.status_code == 404
+    assert cleanup_calls == []
 
 
 def test_public_event_page_shows_ticket_tiers(
