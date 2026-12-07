@@ -3,10 +3,31 @@ from app.models.enums import UserRole
 API = "/api/v1"
 
 
-def apply(client, headers, name="Lagos Live Events"):
-    return client.post(
-        f"{API}/organisers/apply", json={"organisation_name": name}, headers=headers
-    )
+APPLICATION_DETAILS = {
+    "organisation_type": "event_company",
+    "registration_status": "registered",
+    "contact_name": "Ada Okoro",
+    "contact_role": "Operations Lead",
+    "contact_email": "ada@example.com",
+    "contact_phone": "+234 801 234 5678",
+    "city": "Bonny Island",
+    "state": "Rivers",
+    "website": "https://example.com",
+    "instagram_url": "https://instagram.com/example",
+    "facebook_url": "",
+    "linkedin_url": "",
+    "event_categories": ["music", "community"],
+    "event_frequency": "3_5",
+    "expected_audience": "100_500",
+    "past_events": "We have organised three community events.",
+    "about_events": "We organise live events and community programmes for Bonny residents.",
+    "accepted_terms": True,
+}
+
+
+def apply(client, headers, name="Lagos Live Events", details=None):
+    payload = {"organisation_name": name, **(details or APPLICATION_DETAILS)}
+    return client.post(f"{API}/organisers/apply", json=payload, headers=headers)
 
 
 def test_an_attendee_can_apply_to_become_an_organiser(client, auth, make_user):
@@ -19,6 +40,9 @@ def test_an_attendee_can_apply_to_become_an_organiser(client, auth, make_user):
     assert body["status"] == "pending"
     assert body["user_id"] == attendee.id
     assert body["organisation_name"] == "Lagos Live Events"
+    assert body["application_details"]["contact_name"] == "Ada Okoro"
+    assert body["application_details"]["city"] == "Bonny Island"
+    assert body["application_details"]["event_categories"] == ["music", "community"]
     assert body["reviewed_by"] is None
 
 
@@ -54,5 +78,19 @@ def test_only_attendees_can_apply(client, auth, make_user):
 
 def test_the_organisation_name_is_validated(client, auth, make_user):
     response = apply(client, auth(make_user()), name="A")
+
+    assert response.status_code == 422
+
+
+def test_an_application_requires_a_realistic_set_of_details(client, auth, make_user):
+    details = {**APPLICATION_DETAILS, "accepted_terms": False}
+    response = apply(client, auth(make_user()), details=details)
+
+    assert response.status_code == 422
+
+
+def test_an_application_rejects_incomplete_website_urls(client, auth, make_user):
+    details = {**APPLICATION_DETAILS, "website": "example.com"}
+    response = apply(client, auth(make_user()), details=details)
 
     assert response.status_code == 422
