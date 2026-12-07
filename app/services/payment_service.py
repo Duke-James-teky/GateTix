@@ -870,11 +870,18 @@ def _handle_refund_event(db: Session, data: dict) -> str:
 
     refund.provider_status = (str(data.get("status") or "")[:40] or None)
 
-    if status == "successful" and refund.status != "failed":
-        refund.status = "successful"
-        refund.processed_at = refund.processed_at or _now()
-    elif status == "failed":
+    if status == "successful":
+        # A signed provider confirmation is the point at which tickets are
+        # finally voided and inventory is released. Until then the open refund
+        # record prevents check-in but leaves the order's inventory untouched.
+        from app.services.refund_service import finalize_provider_refund
+
+        finalize_provider_refund(db, refund.id)
+    elif status == "failed" and refund.status != "successful":
         refund.status = "failed"
+        refund.processed_at = _now()
+    elif status == "processing" and refund.status not in {"successful", "failed"}:
+        refund.status = "processing"
 
     db.flush()
 
