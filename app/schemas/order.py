@@ -30,6 +30,9 @@ class OrderRead(BaseModel):
     tier_id: int
     quantity: int
     total_minor: int
+    service_fee_minor: int = 0
+    processing_fee_minor: int = 0
+    buyer_total_minor: int = 0
     currency: str
     status: OrderStatus
     expires_at: datetime | None = None
