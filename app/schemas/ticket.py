@@ -30,6 +30,8 @@ class TicketRead(BaseModel):
     event_ends_at: datetime | None = None
     event_venue: str | None = None
     event_city: str | None = None
+    event_poster_url: str | None = None
+    event_instructions: str | None = None
     tier_name: str | None = None
 
 
