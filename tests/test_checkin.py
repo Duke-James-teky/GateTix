@@ -150,7 +150,21 @@ def test_check_in_is_closed_for_events_that_are_not_published(
     response = check_in(client, auth(organiser), event.id, tickets[0].code)
 
     assert response.status_code == 409
-    assert "published" in response.json()["detail"]
+    assert "suspended or cancelled" in response.json()["detail"]
+
+
+def test_a_purchased_ticket_remains_checkin_eligible_after_unpublishing(
+    client, db, auth, make_user, gate
+):
+    organiser, event, tier = gate
+    _, tickets = make_paid_order(db, event, tier, make_user())
+    event.status = EventStatus.DRAFT
+    db.commit()
+
+    response = check_in(client, auth(organiser), event.id, tickets[0].code)
+
+    assert response.status_code == 200
+    assert response.json()["ticket"]["status"] == "used"
 
 
 def test_the_sales_report_counts_sold_checked_in_and_revenue(
