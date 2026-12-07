@@ -24,8 +24,10 @@ def _checkin_window(event: Event) -> tuple[datetime, datetime]:
 
 def check_in_ticket(db: Session, event: Event, code: str) -> Ticket:
     """Mark a valid ticket of this event as used. A second scan is always rejected."""
-    if event.status != EventStatus.PUBLISHED:
-        raise ConflictError("Check-in is only open for published events")
+    # Unpublishing hides an event from new buyers but does not invalidate
+    # tickets already issued. Suspended and cancelled events remain blocked.
+    if event.status not in (EventStatus.PUBLISHED, EventStatus.DRAFT):
+        raise ConflictError("Check-in is unavailable for this event")
 
     now = datetime.now(timezone.utc)
     opens_at, closes_at = _checkin_window(event)
