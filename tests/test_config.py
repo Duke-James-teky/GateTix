@@ -41,3 +41,28 @@ def test_production_requires_a_long_non_placeholder_secret():
         secret_key="9d3a7cbf67b0d3d2b3ab8814c2e44fc6f0d8a5f7a4c2b6d9",
     )
     assert len(settings.secret_key) >= 32
+
+
+def test_production_cors_does_not_trust_localhost_origins():
+    settings = make_settings(
+        environment="production",
+        secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
+        frontend_base_url="https://gatetix-frontend.pages.dev",
+        cors_allowed_origins=(
+            "http://localhost:5173,http://127.0.0.1:5173,"
+            "https://gatetix-frontend.pages.dev"
+        ),
+    )
+
+    assert "https://gatetix-frontend.pages.dev" in settings.cors_origins
+    assert "http://localhost:5173" not in settings.cors_origins
+    assert "http://127.0.0.1:5173" not in settings.cors_origins
+
+
+def test_production_requires_an_https_non_local_frontend():
+    with pytest.raises(ValidationError, match="Production FRONTEND_BASE_URL"):
+        make_settings(
+            environment="production",
+            secret_key="8e4bd63f1e8b2d3c9a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
+            frontend_base_url="http://localhost:5173",
+        )
