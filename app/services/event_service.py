@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
@@ -106,6 +107,20 @@ def update_event(db: Session, event: Event, data: EventUpdate) -> Event:
             raise ConflictError(
                 "Event currency cannot be changed after tickets have "
                 "been sold or reserved"
+            )
+
+    if (
+        "registration_fields" in updates
+        and updates["registration_fields"] != (locked_event.registration_fields or [])
+    ):
+        existing_order_id = db.scalar(
+            select(Order.id)
+            .where(Order.event_id == locked_event.id)
+            .limit(1)
+        )
+        if existing_order_id is not None:
+            raise ConflictError(
+                "The registration form cannot be changed after registrations or orders exist"
             )
 
     # Compare date updates against stored values too.
@@ -239,6 +254,84 @@ def set_poster(
         except AppError:
             pass
 
+    return locked
+
+
+def add_gallery_image(
+    db: Session,
+    event: Event,
+    data: bytes,
+    content_type: str | None,
+) -> Event:
+    """Append one additional image, up to the three-image gallery limit."""
+    locked = db.scalar(
+        select(Event)
+        .where(Event.id == event.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise NotFoundError("Event not found")
+    if len(locked.gallery_urls or []) >= 3:
+        raise ConflictError("An event can have no more than three additional images")
+
+    result = media_service.upload_image(
+        data,
+        content_type=content_type,
+        kind="events",
+        public_id=f"event-{event.id}-gallery-{uuid4().hex}",
+    )
+    urls = list(locked.gallery_urls or [])
+    public_ids = list(locked.gallery_public_ids or [])
+    urls.append(result["url"][:512])
+    public_ids.append(result["public_id"][:255])
+    locked.gallery_urls = urls
+    locked.gallery_public_ids = public_ids
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            media_service.delete_image(result["public_id"])
+        except AppError:
+            pass
+        raise
+
+    db.refresh(locked)
+    return locked
+
+
+def remove_gallery_image(
+    db: Session, event: Event, image_index: int
+) -> Event:
+    """Remove an additional gallery image by its zero-based position."""
+    locked = db.scalar(
+        select(Event)
+        .where(Event.id == event.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise NotFoundError("Event not found")
+
+    urls = list(locked.gallery_urls or [])
+    public_ids = list(locked.gallery_public_ids or [])
+    if image_index < 0 or image_index >= len(urls):
+        raise NotFoundError("Gallery image not found")
+
+    urls.pop(image_index)
+    previous = public_ids.pop(image_index) if image_index < len(public_ids) else None
+    locked.gallery_urls = urls
+    locked.gallery_public_ids = public_ids
+    db.commit()
+    db.refresh(locked)
+
+    if previous:
+        try:
+            media_service.delete_image(previous)
+        except AppError:
+            pass
     return locked
 
 
@@ -492,6 +585,7 @@ def list_event_orders(
                 status=order.status,
                 created_at=order.created_at,
                 paid_at=order.paid_at,
+                registration_answers=order.registration_answers or [],
                 tickets=[
                     EventOrderTicketRead.model_validate(ticket)
                     for ticket in order.tickets

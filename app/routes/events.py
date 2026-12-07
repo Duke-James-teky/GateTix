@@ -237,6 +237,36 @@ async def upload_poster(
     return event_service.set_poster(db, event, data, file.content_type)
 
 
+@router.post(
+    "/{event_id}/gallery",
+    response_model=EventRead,
+    summary="Add an additional event gallery image",
+    dependencies=[upload_limit],
+    responses={**BAD_REQUEST, **UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND, 503: {"description": "Image storage is not configured"}},
+)
+async def add_gallery_image(
+    event: OwnedEvent,
+    db: DbSession,
+    file: UploadFile = File(description="One additional gallery image"),
+):
+    data = await file.read(get_settings().media_max_upload_bytes + 1)
+    return event_service.add_gallery_image(db, event, data, file.content_type)
+
+
+@router.delete(
+    "/{event_id}/gallery/{image_index}",
+    response_model=EventRead,
+    summary="Remove an additional event gallery image",
+    responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND},
+)
+def remove_gallery_image(
+    event: OwnedEvent,
+    image_index: int,
+    db: DbSession,
+):
+    return event_service.remove_gallery_image(db, event, image_index)
+
+
 @router.delete(
     "/{event_id}/poster",
     response_model=EventRead,
