@@ -279,12 +279,6 @@ def test_processing_provider_refund_keeps_ticket_and_inventory_until_success(
     assert ticket.status == TicketStatus.VALID
     assert tier.sold == 1
 
-    blocked_checkin = client.post(
-        f"{API}/events/{order.event_id}/check-in",
-        json={"code": ticket.code},
-        headers=auth(db.get(UserRole.ORGANISER) if False else buyer),
-    ) if False else None
-
     completed = _refund_webhook(
         client, init["reference"], "rf-processing", "processed"
     )
