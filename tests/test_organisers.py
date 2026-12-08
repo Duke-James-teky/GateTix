@@ -103,3 +103,46 @@ def test_an_application_rejects_duplicate_event_categories(client, auth, make_us
 
     assert response.status_code == 422
     assert "Choose each event category only once" in str(response.json())
+
+
+
+def test_short_past_events_returns_a_field_specific_validation_message(client, auth, make_user):
+    details = {**APPLICATION_DETAILS, "past_events": "Hosted 2"}
+
+    response = apply(client, auth(make_user()), details=details)
+
+    assert response.status_code == 422
+    errors = response.json()["detail"]
+    assert any(
+        error["loc"][-1] == "past_events"
+        and "at least 10 characters" in error["msg"]
+        for error in errors
+    )
+
+
+def test_whitespace_only_past_events_is_rejected_after_trimming(client, auth, make_user):
+    details = {**APPLICATION_DETAILS, "past_events": " " * 20}
+
+    response = apply(client, auth(make_user()), details=details)
+
+    assert response.status_code == 422
+    errors = response.json()["detail"]
+    assert any(
+        error["loc"][-1] == "past_events"
+        and "at least 10 characters" in error["msg"]
+        for error in errors
+    )
+
+
+def test_short_about_events_returns_a_field_specific_validation_message(client, auth, make_user):
+    details = {**APPLICATION_DETAILS, "about_events": "We host local events."}
+
+    response = apply(client, auth(make_user()), details=details)
+
+    assert response.status_code == 422
+    errors = response.json()["detail"]
+    assert any(
+        error["loc"][-1] == "about_events"
+        and "at least 30 characters" in error["msg"]
+        for error in errors
+    )
