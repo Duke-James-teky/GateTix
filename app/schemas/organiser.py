@@ -48,6 +48,24 @@ class OrganiserApplicationCreate(BaseModel):
     about_events: str = Field(min_length=30, max_length=1800)
     accepted_terms: bool
 
+    @field_validator("past_events", mode="before")
+    @classmethod
+    def validate_past_events_detail(cls, value: str) -> str:
+        if isinstance(value, str) and len(value.strip()) < 10:
+            raise ValueError(
+                "Describe your previous events or relevant experience in at least 10 characters."
+            )
+        return value
+
+    @field_validator("about_events", mode="before")
+    @classmethod
+    def validate_about_events_detail(cls, value: str) -> str:
+        if isinstance(value, str) and len(value.strip()) < 30:
+            raise ValueError(
+                "Explain what you plan to bring to GateTix in at least 30 characters."
+            )
+        return value
+
     @field_validator("contact_email")
     @classmethod
     def validate_contact_email(cls, value: str) -> str:
